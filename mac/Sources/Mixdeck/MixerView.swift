@@ -7,7 +7,13 @@ struct MixerView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let err = model.engineError { banner(err, color: Theme.danger) }
+            if let err = model.engineError {
+                banner(err, color: Theme.danger,
+                       action: model.driverState == .missing && !model.driverInstalling ? ("Install Driver…", { model.installDriver() }) : nil)
+            } else if model.driverState == .outdated && !model.driverInstalling {
+                banner("This version of Mixdeck includes a newer audio driver.", color: Theme.warn,
+                       action: ("Update Driver…", { model.installDriver() }))
+            }
             ForEach(model.notices) { n in
                 banner(n.message, color: Theme.warn, dismiss: { model.dismissNotice(n.id) })
             }
