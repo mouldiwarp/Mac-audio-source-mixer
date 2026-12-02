@@ -82,7 +82,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "mac/build/Mixdeck-$VERSION.dmg" \
+          # Also publish it as Mixdeck.dmg, so .../releases/latest/download/Mixdeck.dmg always works.
+          cp "mac/build/Mixdeck-$VERSION.dmg" mac/build/Mixdeck.dmg
+          gh release create "$GITHUB_REF_NAME" "mac/build/Mixdeck-$VERSION.dmg" mac/build/Mixdeck.dmg \
             --title "Mixdeck $VERSION" --generate-notes --verify-tag --latest
 
       - name: Clean up

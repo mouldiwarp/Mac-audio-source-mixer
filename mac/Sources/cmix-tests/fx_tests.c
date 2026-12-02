@@ -276,7 +276,9 @@ static void testCpu(void) {
         }
     clock_gettime(CLOCK_MONOTONIC, &t1);
     double spent = (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) * 1e-9;
-    CHECK(spent / seconds < 0.10, "8 strips, every block on: %.2f%% of one core (limit 10%%)", 100 * spent / seconds);
+    /* Shared CI runners are noisy and slower than a real Mac, so they get more headroom. */
+    double limit = getenv("CI") ? 0.25 : 0.10;
+    CHECK(spent / seconds < limit, "8 strips, every block on: %.2f%% of one core (limit %.0f%%)", 100 * spent / seconds, 100 * limit);
     for (int i = 0; i < 8; i++) FxChainDestroy(c[i]);
 }
 
