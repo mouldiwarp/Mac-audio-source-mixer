@@ -1,16 +1,17 @@
 # Mixer: strips, buses, routing
 
-Status: Phase 2. Written 2026-11-06. Our own design. It takes only the strip → assign → bus concept from the Windows original (`analysis/features/feature-catalog.md` §1–3). The ranges below are our design choices.
+Status: Phase 2. Written 2026-11-06, revised 2026-12-02 (named outputs and the routing matrix). The ranges below are our design choices.
 
 ## Topology
 - Up to **8 input strips**. Each strip has one **source**:
   - `device`: a hardware input device (an audio interface or a webcam mic), plus a channel pair (L, R). Picking the same channel twice gives a mono source.
   - `systemAudio`: all system audio, except the mixer's own output. It is captured with a process tap inside a private aggregate device clocked by the default output. The tap's channels come after any input channels of that device.
   - `app`: the audio of one or more running apps, chosen by bundle ID (Safari, Chrome, Music and so on).
-- **6 buses:**
-  - A1, A2, A3: hardware outputs (headphones, speakers). Each has an output device, or none.
-  - B1, B2, B3: virtual outputs. They appear as the microphones "Mixer B1", "Mixer B2" and "Mixer B3" (`virtual-devices.md`).
-- Each strip has an assign button per bus. A strip's signal is added to every bus it is assigned to.
+- **6 outputs** (buses internally, in this order):
+  - Out 1, Out 2, Out 3: hardware outputs (headphones, speakers). Each has an output device, or none.
+  - Mic 1, Mic 2, Mic 3: virtual microphones. Other apps see them as "Mixdeck Mic 1", "Mixdeck Mic 2" and "Mixdeck Mic 3" (`virtual-devices.md`).
+  - Each output has a name the user can change (empty restores the default above). The name is used in the mixer, routing matrix, recorder and plug-in windows. It does not change the device name other apps see.
+- **Routing matrix:** one row per strip, one column per output. Each cell is an on/off pad; a strip's signal is added to every output whose pad is on. The matrix sits below the outputs, so strips carry no routing controls of their own.
 
 ## Strip controls
 | Control | Range / values | Default |
@@ -20,20 +21,21 @@ Status: Phase 2. Written 2026-11-06. Our own design. It takes only the strip →
 | Mono | on/off: (L+R)/2 to both sides, applied before pan | off |
 | Mute | on/off | off |
 | Solo | on/off. If any strip is soloed, the strips that are not soloed are silent on all buses | off |
-| Assign | A1 A2 A3 B1 B2 B3, each on/off | B1 on, others off |
+| Routing | each of the 6 outputs on/off (routing matrix) | Mic 1 on, others off |
 
-Signal order: source → mono → gain → pan → mute/solo → meter → assigned buses.
+Signal order: source → mono → gain → pan → mute/solo → meter → routed outputs.
 
 Double-clicking a fader (strip or bus) sets it to 0 dB. Double-clicking the pan control centres it. A double-click is two clicks without movement, within the system double-click interval.
 
-## Bus controls
+## Output controls
 | Control | Range | Default |
 |---|---|---|
 | Gain | −60 … +12 dB | 0 dB |
 | Mute | on/off | off |
-| Device (A buses only) | any output device, or none | none |
+| Name | free text | "Out 1" … "Mic 3" |
+| Device (Out 1–3 only) | any output device, or none | none |
 
-A bus meter shows the post-gain level. A soft clip is applied at ±1.0 on bus outputs, so a hot mix does not wrap around.
+An output meter shows the post-gain level. A soft clip is applied at ±1.0 on every output, so a hot mix does not wrap around.
 
 ## Clocks and drift
 - The **master clock** is the virtual driver. One mix cycle runs per I/O cycle of the hidden feed device, at 48 kHz.
@@ -70,7 +72,7 @@ Peak level per strip (post-fader) and per bus, in dBFS, updated about 20 times a
 - System and app sources need "System Audio Recording" permission. When either is missing, the app explains why and links to the right pane of System Settings.
 
 ## Acceptance (Phase 2)
-1. A Scarlett or AXE IO mic, the webcam mic and YouTube in Safari, mixed into B1, are recorded for 60 minutes in a QuickTime screen recording with no clicks. Engine counters show 0 underruns and 0 drops after warm-up.
-2. A voice strip assigned only to B1 and A1 is not heard on B2.
-3. The mixer's own A1 output is not captured by its `systemAudio` strip, so there is no feedback.
+1. A Scarlett or AXE IO mic, the webcam mic and YouTube in Safari, routed to Mic 1, are recorded for 60 minutes in a QuickTime screen recording with no clicks. Engine counters show 0 underruns and 0 drops after warm-up.
+2. A voice strip routed only to Mic 1 and Out 1 is not heard on Mic 2.
+3. The mixer's own Out 1 is not captured by its `systemAudio` strip, so there is no feedback.
 4. Settings survive quitting and relaunching.

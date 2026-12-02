@@ -45,7 +45,7 @@ enum DriverInstaller {
         on run argv
             set src to quoted form of item 1 of argv
             set dst to quoted form of item 2 of argv
-            do shell script "rm -rf /Library/Audio/Plug-Ins/HAL/VirtualMixerTest.driver " & dst & " && /usr/bin/ditto " & src & " " & dst & " && /usr/sbin/chown -R root:wheel " & dst & " && (/usr/bin/killall coreaudiod || true)" with prompt "Mixdeck wants to install its audio driver, which adds the Mixer B1–B3 microphones." with administrator privileges
+            do shell script "rm -rf /Library/Audio/Plug-Ins/HAL/VirtualMixerTest.driver " & dst & " && /usr/bin/ditto " & src & " " & dst & " && /usr/sbin/chown -R root:wheel " & dst & " && (/usr/bin/killall coreaudiod || true)" with prompt "Mixdeck wants to install its audio driver, which adds the Mixdeck Mic 1–3 microphones." with administrator privileges
         end run
         """
         let p = Process()
@@ -71,7 +71,7 @@ enum DriverInstaller {
         let alert = NSAlert()
         alert.messageText = state == .outdated ? "Update the Mixdeck audio driver?" : "Install the Mixdeck audio driver?"
         alert.informativeText = """
-        Mixdeck uses a small audio driver to create the Mixer B1, B2 and B3 microphones that other apps can use.
+        Mixdeck uses a small audio driver to create the Mixdeck Mic 1, 2 and 3 microphones that other apps can use.
 
         macOS will ask for an administrator password. Audio stops for a moment while macOS restarts its sound system.
         """

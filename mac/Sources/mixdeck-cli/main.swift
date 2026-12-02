@@ -2,15 +2,15 @@
 //
 //   mixdeck-cli list
 //   mixdeck-cli selftest
-//   mixdeck-cli run --strip SPEC [--strip SPEC ...] [--a1 DEVICE] [--a2 DEVICE] [--a3 DEVICE]
+//   mixdeck-cli run --strip SPEC [--strip SPEC ...] [--out1 DEVICE] [--out2 DEVICE] [--out3 DEVICE]
 //                   [--seconds N] [--buffer N] [--quiet]
 //
 // Strip SPEC:  SOURCE[:A,B][>BUS,BUS...][@GAIN_DB]
 //   SOURCE  a device-name substring, "system", "app=<bundle-id prefix>", or "tone=<Hz>"
 //   :A,B    device input channels (default 1,2, or 1,1 for mono devices)
-//   >BUSES  any of A1 A2 A3 B1 B2 B3 (default B1)
+//   >OUTPUTS  any of OUT1 OUT2 OUT3 MIC1 MIC2 MIC3 (default MIC1)
 // Example:
-//   mixdeck-cli run --strip "AXE IO:1,1>B1,A1" --strip "BRIO>B2" --strip "system>B1,A1" --a1 "LU28R55"
+//   mixdeck-cli run --strip "AXE IO:1,1>MIC1,OUT1" --strip "BRIO>MIC2" --strip "system>MIC1,OUT1" --out1 "LU28R55"
 
 import AudioIO
 import CMixEngine
@@ -31,7 +31,7 @@ func options(_ name: String, _ args: [String]) -> [String] {
 }
 func dB(_ x: Float) -> String { x <= 0.000_01 ? " -inf" : String(format: "%5.1f", 20 * log10(x)) }
 
-let busNames = ["A1", "A2", "A3", "B1", "B2", "B3"]
+let busNames = ["OUT1", "OUT2", "OUT3", "MIC1", "MIC2", "MIC3"]
 let args = Array(CommandLine.arguments.dropFirst())
 guard let command = args.first else {
     print("usage: mixdeck-cli list | selftest | run --strip SPEC ...   (see the header of main.swift)")
@@ -62,7 +62,7 @@ guard let mixer = MixerCreate(feed.id, bufferFrames, &errBuf, errBuf.count) else
 var taps: [ProcessTap] = []   // kept alive while running
 
 func attach(strip: Int, spec: String) -> String {
-    var src = spec, buses = ["B1"]
+    var src = spec, buses = ["MIC1"]
     if let at = src.lastIndex(of: "@"), let g = Float(src[src.index(after: at)...]) {
         MixerStripSetGainDB(mixer, Int32(strip), g)
         src = String(src[..<at])
@@ -77,7 +77,7 @@ func attach(strip: Int, spec: String) -> String {
         src = String(src[..<colon])
     }
     let bad = buses.filter { !busNames.contains($0) }
-    if !bad.isEmpty { fail("unknown bus \(bad.joined(separator: ",")) in \"\(spec)\"") }
+    if !bad.isEmpty { fail("unknown output \(bad.joined(separator: ",")) in \"\(spec)\"") }
     for b in 0..<6 { MixerStripSetAssign(mixer, Int32(strip), Int32(b), buses.contains(busNames[b])) }
 
     if src.hasPrefix("tone=") {
@@ -127,10 +127,10 @@ func buses(_ s: MixerStats) -> [MixerChannelStats] { var c = s; return withUnsaf
 
 switch command {
 case "selftest":
-    // Tone on strip 1 -> B2 only. Strips 2-4 capture Mixer B1/B2/B3 with no assignment,
+    // Tone on strip 1 -> Mic 2 only. Strips 2-4 capture Mixdeck Mic 1/2/3 with no assignment,
     // so their meters show what each virtual mic carries.
     MixerStripAttachTone(mixer, 0, 1000)
-    for b in 0..<6 { MixerStripSetAssign(mixer, 0, Int32(b), b == Int(MIXER_BUS_B2)) }
+    for b in 0..<6 { MixerStripSetAssign(mixer, 0, Int32(b), b == Int(MIXER_BUS_MIC2)) }
     for (i, uid) in AudioDevices.micUIDs.enumerated() {
         guard let mic = AudioDevices.device(uid: uid) else { fail("\(uid) missing") }
         for b in 0..<6 { MixerStripSetAssign(mixer, Int32(i + 1), Int32(b), false) }
@@ -145,14 +145,14 @@ case "selftest":
     var failures = 0
     func check(_ ok: Bool, _ what: String) { print((ok ? "ok   " : "FAIL ") + what); if !ok { failures += 1 } }
     check(s.cycles > 100, "master clock running (\(s.cycles) cycles of \(s.bufferFrames) frames)")
-    check(abs(peaks[1] - 0.25) < 0.01, "Mixer B2 carries the tone: peak \(dB(peaks[1])) dBFS (expected -12.0)")
-    check(peaks[0] < 0.0001, "Mixer B1 silent: \(dB(peaks[0])) dBFS")
-    check(peaks[2] < 0.0001, "Mixer B3 silent: \(dB(peaks[2])) dBFS")
-    for i in 1...3 { check(st[i].underruns <= 1, "capture of Mixer B\(i): underruns \(st[i].underruns), drift \(String(format: "%.1f", st[i].ratioPPM)) ppm") }
+    check(abs(peaks[1] - 0.25) < 0.01, "Mixdeck Mic 2 carries the tone: peak \(dB(peaks[1])) dBFS (expected -12.0)")
+    check(peaks[0] < 0.0001, "Mixdeck Mic 1 silent: \(dB(peaks[0])) dBFS")
+    check(peaks[2] < 0.0001, "Mixdeck Mic 3 silent: \(dB(peaks[2])) dBFS")
+    for i in 1...3 { check(st[i].underruns <= 1, "capture of Mixdeck Mic \(i): underruns \(st[i].underruns), drift \(String(format: "%.1f", st[i].ratioPPM)) ppm") }
     check(s.load < 0.25, "mix load \(String(format: "%.1f", s.load * 100))% of the cycle")
 
     // Voice chain in the live engine: +12 dB fader into a -6 dBFS limiter on the
-    // tone strip, mono-mode B2. The B2 mic must peak at the ceiling, not above.
+    // tone strip, mono-mode Mic 2. That mic must peak at the ceiling, not above.
     var fx = FxParams()
     FxParamsDefault(&fx)
     fx.limiter = FxLimiter(on: true, ceilingDB: -6, releaseMs: 100)
@@ -164,7 +164,7 @@ case "selftest":
     let s2 = stats()
     let st2 = strips(s2)
     let b2 = max(st2[2].peakL, st2[2].peakR)
-    check(abs(20 * log10(b2) + 6) < 0.1, "limiter in the engine: +12 dB into a -6 dBFS ceiling -> B2 peak \(dB(b2)) dBFS")
+    check(abs(20 * log10(b2) + 6) < 0.1, "limiter in the engine: +12 dB into a -6 dBFS ceiling -> Mic 2 peak \(dB(b2)) dBFS")
     check(abs(st2[0].fx.limiterGainReductionDB - 6) < 0.2, String(format: "limiter meter shows %.1f dB reduction (expected 6)", st2[0].fx.limiterGainReductionDB))
     MixerDestroy(mixer)
     print(failures == 0 ? "PASSED" : "FAILED (\(failures))")
@@ -175,7 +175,7 @@ case "run":
     let specs = options("--strip", args)
     guard !specs.isEmpty, specs.count <= Int(MIXER_MAX_STRIPS) else { fail("give 1 to \(MIXER_MAX_STRIPS) --strip options") }
     for (i, spec) in specs.enumerated() { print("strip \(i + 1): \(attach(strip: i, spec: spec))   [\(spec)]") }
-    setA(0, option("--a1", args)); setA(1, option("--a2", args)); setA(2, option("--a3", args))
+    setA(0, option("--out1", args)); setA(1, option("--out2", args)); setA(2, option("--out3", args))
     guard MixerStart(mixer) == noErr else { fail("start failed") }
 
     let seconds = Double(option("--seconds", args) ?? "0") ?? 0

@@ -49,8 +49,8 @@ struct RecorderBar: View {
             Menu {
                 Section("Buses") {
                     ForEach(0..<6, id: \.self) { b in
-                        Toggle(AppSettings.busNames[b], isOn: Binding(get: { model.settings.recorder.armBuses[b] },
-                                                                      set: { v in model.attempt("Arm \(AppSettings.busNames[b])", key: "arm") { try model.setArm(bus: true, b, v) } }))
+                        Toggle(model.settings.outputName(b), isOn: Binding(get: { model.settings.recorder.armBuses[b] },
+                                                                      set: { v in model.attempt("Arm \(model.settings.outputName(b))", key: "arm") { try model.setArm(bus: true, b, v) } }))
                     }
                 }
                 Section("Strips (post-fader)") {
@@ -107,7 +107,7 @@ struct RecorderBar: View {
 
     private var armedSummary: String {
         let r = model.settings.recorder
-        let buses = (0..<6).filter { r.armBuses[$0] }.map { AppSettings.busNames[$0] }
+        let buses = (0..<6).filter { r.armBuses[$0] }.map { model.settings.outputName($0) }
         let strips = model.settings.strips.indices.filter { r.armStrips[$0] }.map { model.settings.strips[$0].name }
         let all = buses + strips
         return all.count <= 2 ? all.joined(separator: ", ") : "\(all.count) tracks"
@@ -227,10 +227,10 @@ struct RemoteSettingsTab: View {
                 Toggle("Enabled", isOn: Binding(get: { c.oscOn }, set: { v in model.updateControl { $0.oscOn = v } }))
                 port("Port", c.oscPort) { v in model.updateControl { $0.oscPort = v } }
                 Text(model.controlStatus["osc"] ?? "").font(.caption).foregroundStyle(.secondary)
-                Text("Addresses: /strip/0/gain, /bus/3/mute … (no argument = query)").font(.caption).foregroundStyle(.secondary)
+                Text("Addresses: /strip/0/gain, /output/3/mute … (no argument = query)").font(.caption).foregroundStyle(.secondary)
             }
             Section("Parameters") {
-                Text("Strip[i]: Gain Pan Mute Solo Mono A1–A3 B1–B3 Denoiser Gate EQ PEQ Comp Limiter Gate.Threshold Comp.Ratio … Play Loop Label · Bus[i]: Gain Mute Mono PEQ Limiter · Recorder: Record Pause ArmBus[i] ArmStrip[i] · Scene: Load Save")
+                Text("Strip[i]: Gain Pan Mute Solo Mono Out1–Out3 Mic1–Mic3 Denoiser Gate EQ PEQ Comp Limiter Gate.Threshold Comp.Ratio … Play Loop Label · Output[i] (0–2 Out 1–3, 3–5 Mic 1–3): Gain Mute Mono PEQ Limiter · Recorder: Record Pause ArmOutput[i] ArmStrip[i] · Scene: Load Save")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -298,7 +298,7 @@ struct MidiSettingsTab: View {
 struct ShortcutsTab: View {
     @EnvironmentObject var model: MixerModel
     @State private var kind = 0          // 0 toggle, 1 set, 2 scene
-    @State private var path = "Bus[3].Mute"
+    @State private var path = "Output[3].Mute"
     @State private var value = "0"
     @State private var scene = ""
     @State private var recording = false

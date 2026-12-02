@@ -26,7 +26,7 @@ struct StripSetting: Codable, Identifiable, Hashable {
     var mono = false
     var mute = false
     var solo = false
-    /// A1 A2 A3 B1 B2 B3
+    /// Routing to the six outputs, in AppSettings.outputs order (Out 1–3, Mic 1–3).
     var assign: [Bool] = [false, false, false, true, false, false]
     var fx = FxSetting()
     /// File player strips only.
@@ -54,9 +54,11 @@ struct StripSetting: Codable, Identifiable, Hashable {
 }
 
 struct BusSetting: Codable, Hashable {
+    /// The user's name for this output; nil shows the default ("Out 1", "Mic 1"...).
+    var name: String?
     var gainDB: Float = 0
     var mute = false
-    /// A buses only.
+    /// Hardware outputs (Out 1–3) only.
     var deviceUID: String?
     var deviceName: String?
     /// Parametric EQ, limiter and mode (monoOut) only.
@@ -67,6 +69,7 @@ struct BusSetting: Codable, Hashable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = c.get(.name, nil)
         gainDB = c.get(.gainDB, 0); mute = c.get(.mute, false)
         deviceUID = c.get(.deviceUID, nil); deviceName = c.get(.deviceName, nil)
         fx = c.get(.fx, FxSetting())
@@ -88,7 +91,18 @@ struct InsertSetting: Codable, Hashable, Identifiable {
 }
 
 struct AppSettings: Codable {
-    static let busNames = ["A1", "A2", "A3", "B1", "B2", "B3"]
+    /// The six outputs, in engine bus order: three hardware outputs, then the three virtual
+    /// microphones ("Mixdeck Mic 1–3" in other apps).
+    static let outputs = ["Out 1", "Out 2", "Out 3", "Mic 1", "Mic 2", "Mic 3"]
+    static func isMic(_ b: Int) -> Bool { b >= 3 }
+    /// The device name other apps show for a mic output.
+    static func micDeviceName(_ b: Int) -> String { "Mixdeck Mic \(b - 2)" }
+
+    /// Display name of an output: the user's name, or the default.
+    func outputName(_ b: Int) -> String {
+        let n = buses[b].name?.trimmingCharacters(in: .whitespaces) ?? ""
+        return n.isEmpty ? Self.outputs[b] : n
+    }
 
     var strips: [StripSetting] = [StripSetting(name: "Mic"), StripSetting(name: "System", source: .systemAudio)]
     var buses: [BusSetting] = Array(repeating: BusSetting(), count: 6)
@@ -145,6 +159,15 @@ struct AppSettings: Codable {
             var s = try JSONDecoder().decode(AppSettings.self, from: data)
             if s.buses.count != 6 { s.buses = Array(repeating: BusSetting(), count: 6) }
             for i in s.strips.indices where s.strips[i].assign.count != 6 { s.strips[i].assign = [false, false, false, true, false, false] }
+            // Control paths saved by earlier versions (A1, Bus[3]...) are shown in the current form.
+            for i in s.midiMappings.indices { s.midiMappings[i].path = ControlPath.modernized(s.midiMappings[i].path) }
+            for i in s.hotkeys.indices {
+                switch s.hotkeys[i].action {
+                case .toggle(let p): s.hotkeys[i].action = .toggle(path: ControlPath.modernized(p))
+                case .set(let p, let v): s.hotkeys[i].action = .set(path: ControlPath.modernized(p), value: v)
+                case .scene: break
+                }
+            }
             return LoadResult(settings: s)
         } catch {
             let reason = describe(error)

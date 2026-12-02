@@ -398,8 +398,8 @@ static OSStatus masterIOProc(AudioObjectID dev, const AudioTimeStamp *inNow, con
         peakStore(&bs->peakR, mxr);
         if (cap && cap->bus[b]) StereoRingWrite(cap->bus[b], al, ar, frames);
 
-        if (b >= MIXER_BUS_B1) {
-            int c = (b - MIXER_BUS_B1) * 2;
+        if (b >= MIXER_BUS_MIC1) {
+            int c = (b - MIXER_BUS_MIC1) * 2;
             for (UInt32 i = 0; i < frames; i++) {
                 feed[i * FEED_CH + c] = al[i];
                 feed[i * FEED_CH + c + 1] = ar[i];
@@ -443,7 +443,7 @@ Mixer *MixerCreate(AudioObjectID feed, uint32_t bufferFrames, char *err, size_t 
     for (int s = 0; s < MIXER_MAX_STRIPS; s++) {
         atomic_init(&m->strip[s].gainDB, 0.0f);
         atomic_init(&m->strip[s].pan, 0.0f);
-        atomic_init(&m->strip[s].assign, 1u << MIXER_BUS_B1);
+        atomic_init(&m->strip[s].assign, 1u << MIXER_BUS_MIC1);
         m->strip[s].fx = FxChainCreate(MIX_RATE);
         m->strip[s].curPL = m->strip[s].curPR = 1.0f;
     }

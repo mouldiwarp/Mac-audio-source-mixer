@@ -1,8 +1,8 @@
 // MixdeckDriver: AudioServerPlugIn loopback for the virtual buses.
 //
-//   "Mixdeck Feed" (hidden, 6-ch output) --ring--> "Mixer B1" (ch 1-2)
-//                                                  "Mixer B2" (ch 3-4)
-//                                                  "Mixer B3" (ch 5-6)
+//   "Mixdeck Feed" (hidden, 6-ch output) --ring--> "Mixdeck Mic 1" (ch 1-2)
+//                                                  "Mixdeck Mic 2" (ch 3-4)
+//                                                  "Mixdeck Mic 3" (ch 5-6)
 //
 // Spec: spec/features/virtual-devices.md. Written from Apple's public
 // AudioServerPlugIn.h; no third-party code.
@@ -37,8 +37,9 @@ enum {
 #define kClockDomain     0x4D584231u       // 'MXB1': both devices share one clock
 
 #define kFeedUID  "Mixdeck_Feed_UID"
+// UIDs predate the current names; they stay fixed so apps keep the microphone they had selected.
 static const char *kMicUIDs[kNumMics]  = { "MixerB1_Input_UID", "MixerB2_Input_UID", "MixerB3_Input_UID" };
-static const char *kMicNames[kNumMics] = { "Mixer B1", "Mixer B2", "Mixer B3" };
+static const char *kMicNames[kNumMics] = { "Mixdeck Mic 1", "Mixdeck Mic 2", "Mixdeck Mic 3" };
 
 static AudioServerPlugInHostRef gHost = NULL;
 static ULONG gRefCount = 1;
@@ -138,7 +139,7 @@ static OSStatus MD_Initialize(AudioServerPlugInDriverRef d, AudioServerPlugInHos
     gTicksPerFrame = (1e9 * (double)tb.denom / (double)tb.numer) / kSampleRate;
     gAnchorTicks = mach_absolute_time();
     memset(gRing, 0, sizeof gRing);
-    os_log(Log(), "Initialize: Mixdeck Feed + Mixer B1..B%d", kNumMics);
+    os_log(Log(), "Initialize: Mixdeck Feed + Mixdeck Mic 1..%d", kNumMics);
     return kAudioHardwareNoError;
 }
 

@@ -57,9 +57,9 @@ extension MixerModel {
             tracks.append((settings.strips[i].name, ring))
         }
         for b in 0..<6 where r.armBuses[b] {
-            guard let ring = StereoRingCreate(cap) else { failed.append(AppSettings.busNames[b]); continue }
+            guard let ring = StereoRingCreate(cap) else { failed.append(settings.outputName(b)); continue }
             busRings[b] = ring
-            tracks.append((AppSettings.busNames[b], ring))
+            tracks.append((settings.outputName(b), ring))
         }
         if failed.isEmpty { clearNotice("recorder.rings") } else {
             report("Not enough memory to record \(failed.joined(separator: ", ")); \(failed.count == 1 ? "it is" : "they are") not recorded.",

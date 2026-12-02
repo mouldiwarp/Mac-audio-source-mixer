@@ -53,9 +53,9 @@ int main(int argc, char **argv) {
     AudioServerPlugInHostInterface dummyHost; memset(&dummyHost, 0, sizeof dummyHost);
     CHECK(I->Initialize(drv, &dummyHost) == 0, "Initialize");
 
-    CHECK(CFEqual(getstr(MIC1, kAudioObjectPropertyName), CFSTR("Mixer B1")), "mic 1 name");
-    CHECK(CFEqual(getstr(MIC2, kAudioObjectPropertyName), CFSTR("Mixer B2")), "mic 2 name");
-    CHECK(CFEqual(getstr(MIC3, kAudioObjectPropertyName), CFSTR("Mixer B3")), "mic 3 name");
+    CHECK(CFEqual(getstr(MIC1, kAudioObjectPropertyName), CFSTR("Mixdeck Mic 1")), "mic 1 name");
+    CHECK(CFEqual(getstr(MIC2, kAudioObjectPropertyName), CFSTR("Mixdeck Mic 2")), "mic 2 name");
+    CHECK(CFEqual(getstr(MIC3, kAudioObjectPropertyName), CFSTR("Mixdeck Mic 3")), "mic 3 name");
     CHECK(CFEqual(getstr(FEED, kAudioObjectPropertyName), CFSTR("Mixdeck Feed")), "feed device name");
     CHECK(CFEqual(getstr(MIC3, kAudioDevicePropertyDeviceUID), CFSTR("MixerB3_Input_UID")), "mic 3 UID");
     CHECK(getu32(MIC1, kAudioDevicePropertyIsHidden, kAudioObjectPropertyScopeGlobal) == 0, "mics visible");
