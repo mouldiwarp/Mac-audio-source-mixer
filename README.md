@@ -6,7 +6,13 @@ A native macOS audio mixer with three virtual microphones. Mix audio interfaces,
 
 ## Install
 
-Mixdeck needs **macOS 14.4 or later** and Apple's command line developer tools. There is no prebuilt download: the virtual audio driver is built and signed on your own Mac (ad-hoc signed, not notarised), so you build and install from source. If the tools are missing, the script offers to install them. From a clone of this repo, run:
+Mixdeck needs **macOS 14.4 or later**.
+
+**Download:** get `Mixdeck-<version>.dmg` from the [latest release](https://github.com/mouldiwarp/Mac-audio-source-mixer/releases/latest), open it and drag Mixdeck to Applications. It is signed and notarised by Apple. The first time Mixdeck opens, it offers to install its virtual audio driver: macOS asks for an administrator password, and audio stops for a moment while it restarts. Then allow Microphone and System Audio Recording access when macOS asks.
+
+To remove Mixdeck, delete the app and run `sudo rm -rf /Library/Audio/Plug-Ins/HAL/MixdeckDriver.driver && sudo killall coreaudiod`. Settings are in `~/Library/Application Support/Mixdeck`.
+
+**Build from source** (needs Apple's command line developer tools; the script offers to install them). From a clone of this repo, run:
 
     ./install.sh
 
@@ -22,6 +28,10 @@ Options:
 - `--uninstall`: remove the app and the driver.
 
 On first run, allow Microphone and System Audio Recording access when macOS asks.
+
+## Releasing
+
+Push a version tag (`git tag v0.4.0 && git push origin v0.4.0`). GitHub Actions (`.github/workflows/release.yml`) builds, signs, notarises and staples the DMG and publishes it as a release. To build a signed DMG locally, run `mac/scripts/package-release.sh`.
 
 ## License
 Released under the [MIT License](LICENSE). It installs an audio driver and is provided as-is, with no warranty.

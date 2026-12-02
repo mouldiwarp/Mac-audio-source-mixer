@@ -1,0 +1,92 @@
+# Publishes a signed and notarised Mixdeck DMG as a GitHub Release.
+#
+#   git tag v0.4.0 && git push origin v0.4.0
+#
+# The tag sets the version shown in the app; the run number becomes the build number.
+# When the driver itself changes, also bump CFBundleVersion in mac/Driver/Info.plist, or
+# installed copies are not offered the update.
+# Run it by hand (Actions → Release → Run workflow) to build a DMG as an artifact without publishing.
+#
+# Secrets:
+#   MACOS_CERT_P12, MACOS_CERT_PASSWORD               Developer ID Application certificate (.p12, base64) and its password
+#   NOTARY_KEY_P8, NOTARY_KEY_ID, NOTARY_ISSUER_ID    App Store Connect API key for notarisation
+name: Release
+on:
+  push:
+    tags: ['v[0-9]*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to build (e.g. 0.4.0-test); nothing is published
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  release:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+      MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+      NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+      NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+      NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then v="${GITHUB_REF_NAME#v}"; else v="${{ inputs.version }}"; fi
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=${{ github.run_number }}" >> "$GITHUB_ENV"
+
+      - name: Engine tests
+        working-directory: mac
+        run: swift build -c release --product cmix-tests && .build/release/cmix-tests
+
+      - name: Import the Developer ID certificate
+        run: |
+          KC="$RUNNER_TEMP/signing.keychain-db"
+          KCPASS=$(uuidgen)
+          echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KCPASS" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KCPASS" "$KC"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KC" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KCPASS" "$KC" > /dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+          security find-identity -v -p codesigning "$KC"
+
+      - name: Notary key
+        run: |
+          printf '%s' "$NOTARY_KEY_P8" > "$RUNNER_TEMP/notary.p8"
+          echo "NOTARY_KEY_PATH=$RUNNER_TEMP/notary.p8" >> "$GITHUB_ENV"
+
+      - name: Build, sign, notarise and staple
+        run: mac/scripts/package-release.sh
+
+      - name: Keep the DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mixdeck-${{ env.VERSION }}
+          path: mac/build/Mixdeck-${{ env.VERSION }}.dmg
+
+      - name: GitHub Release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "mac/build/Mixdeck-$VERSION.dmg" \
+            --title "Mixdeck $VERSION" --generate-notes --verify-tag --latest
+
+      - name: Clean up
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/notary.p8"
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true

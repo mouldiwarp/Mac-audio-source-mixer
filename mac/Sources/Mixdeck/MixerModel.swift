@@ -23,6 +23,9 @@ final class MixerModel: ObservableObject {
     @Published private(set) var busStatus: [String?] = [nil, nil, nil]
     /// Engine state only (driver missing, engine not running); other problems are `notices`.
     @Published var engineError: String?
+    /// Whether the driver bundled in the app is installed (DriverInstaller); drives the install banner.
+    @Published private(set) var driverState: DriverInstaller.State = .current
+    @Published private(set) var driverInstalling = false
     @Published var notices: [Notice] = []
     @Published private(set) var load: Double = 0
     @Published private(set) var inputs: [AudioDevice] = []
@@ -77,6 +80,7 @@ final class MixerModel: ObservableObject {
         canSave = loaded.canSave && !Self.isPreview
         if let problem = loaded.problem { report(problem, key: "settings.load") }
         if Self.isPreview { fillPreviewState(); return }
+        driverState = DriverInstaller.state()
         refreshDevices()
         startEngine()
         listenForDeviceChanges()
@@ -85,13 +89,65 @@ final class MixerModel: ObservableObject {
         meterTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.pollMeters() }
         }
+        if driverState == .missing || driverState == .outdated {
+            // After launch has settled, so the alert is not shown from inside view setup.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.installDriver() }
+        }
+    }
+
+    // MARK: Driver
+
+    /// Explains, asks for an administrator password, installs the bundled driver, then relaunches
+    /// Mixdeck so every device, tap and plug-in is opened against the restarted Core Audio.
+    func installDriver() {
+        guard !driverInstalling, driverState == .missing || driverState == .outdated,
+              DriverInstaller.confirm(driverState) else { return }
+        driverInstalling = true
+        DriverInstaller.install { [weak self] outcome in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                switch outcome {
+                case .installed:
+                    self.driverState = DriverInstaller.state()
+                    guard self.driverState == .current else {
+                        // Never relaunch into another prompt: say so and stop.
+                        self.driverInstalling = false
+                        self.report("The audio driver was copied, but Mixdeck still can't confirm its version. Quit and reopen Mixdeck; if this keeps happening, reinstall Mixdeck.",
+                                    key: "driver.install")
+                        return
+                    }
+                    self.clearNotice("driver.install")
+                    self.relaunchWhenDriverIsUp()
+                case .cancelled:
+                    self.driverInstalling = false
+                case .failed(let why):
+                    self.driverInstalling = false
+                    self.report("The audio driver could not be installed: \(why)", key: "driver.install")
+                }
+            }
+        }
+    }
+
+    private func relaunchWhenDriverIsUp(tries: Int = 0) {
+        if AudioDevices.device(uid: AudioDevices.feedUID) == nil && tries < 40 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.relaunchWhenDriverIsUp(tries: tries + 1) }
+            return
+        }
+        let relaunch = Process()
+        relaunch.executableURL = URL(fileURLWithPath: "/bin/sh")
+        relaunch.arguments = ["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; /usr/bin/open \"$2\"",
+                              "sh", String(ProcessInfo.processInfo.processIdentifier), Bundle.main.bundlePath]
+        try? relaunch.run()
+        NSApp.terminate(nil)
     }
 
     // MARK: Engine
 
     private func startEngine() {
         guard let feed = AudioDevices.device(uid: AudioDevices.feedUID) else {
-            engineError = "The Mixdeck driver is not installed. Run: sudo mac/scripts/install-driver.sh"
+            engineError = driverState == .notBundled
+                ? "The Mixdeck driver is not installed. Run: sudo mac/scripts/install-driver.sh"
+                : "The Mixdeck audio driver is not installed, so the Mixer B1–B3 microphones are missing."
             return
         }
         var err = [CChar](repeating: 0, count: 256)

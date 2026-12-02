@@ -49,12 +49,13 @@ extension Color {
 /// The stage-and-bar photograph, dimmed and vignetted as on the site.
 struct Backdrop: View {
     static let image: NSImage? = {
-        let candidates = [
-            Bundle.main.url(forResource: "atmosphere-bar", withExtension: "jpg"),
-            // `swift run` during development: use the copy in the repository.
-            URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-                .appendingPathComponent("../../Assets/atmosphere-bar.jpg").standardized,
-        ]
+        var candidates = [Bundle.main.url(forResource: "atmosphere-bar", withExtension: "jpg")]
+        #if DEBUG
+        // `swift run` during development: use the copy in the repository. Debug only, so release
+        // builds do not carry the build machine's source path.
+        candidates.append(URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../Assets/atmosphere-bar.jpg").standardized)
+        #endif
         return candidates.compactMap { $0 }.lazy.compactMap { NSImage(contentsOf: $0) }.first
     }()
 
