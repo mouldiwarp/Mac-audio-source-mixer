@@ -92,6 +92,7 @@ struct RecorderBar: View {
                 }
             }
             .font(.caption.monospacedDigit())
+            .fixedSize()
             if model.recDropped > 0 {
                 Text("⚠︎ \(model.recDropped) frames dropped").font(.caption2).foregroundStyle(Theme.warn)
             }

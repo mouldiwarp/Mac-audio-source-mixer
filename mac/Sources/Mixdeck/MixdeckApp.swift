@@ -11,6 +11,7 @@ struct MixdeckApp: App {
             MixerView()
                 .environmentObject(model)
                 .background(MainWindowHook(delegate: delegate))
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { delegate.fitWindow(to: $0) }
                 .onAppear { delegate.model = model }
         }
         .windowResizability(.contentSize)   // window follows the strips
@@ -90,6 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func adopt(_ window: NSWindow) {
         guard mainWindow !== window else { return }
         mainWindow = window
+        if let s = pendingSize { DispatchQueue.main.async { self.fitWindow(to: s) } }
         // The yellow button hides to the menu bar instead of minimising to the Dock.
         if let mini = window.standardWindowButton(.miniaturizeButton) {
             mini.target = self
@@ -104,6 +106,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async { [weak self] in self?.hideToTray() }
         }
     }
+
+    /// Makes the mixer window exactly the size of its content and stops it being resized.
+    func fitWindow(to size: CGSize) {
+        guard size.width > 0, size.height > 0 else { return }
+        pendingSize = size
+        guard let w = mainWindow else { return }
+        w.contentMinSize = size
+        w.contentMaxSize = size
+        if w.contentLayoutRect.size != size {
+            let topLeft = NSPoint(x: w.frame.minX, y: w.frame.maxY)
+            w.setContentSize(size)
+            w.setFrameTopLeftPoint(topLeft)
+        }
+    }
+    private var pendingSize: CGSize?
 
     @objc func hideToTray() {
         mainWindow?.orderOut(nil)
