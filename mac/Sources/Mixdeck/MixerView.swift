@@ -55,7 +55,10 @@ struct MixerView: View {
         .foregroundStyle(Theme.text)
         .tint(Theme.accent)
         .preferredColorScheme(.dark)
-        .fixedSize(horizontal: false, vertical: true)
+        // The mixer has one natural size. The window is set to it whenever it changes (see
+        // AppDelegate.fitWindow), so a frame restored from an older, larger layout can't leave
+        // empty space around it.
+        .fixedSize()
         .animation(.easeInOut(duration: 0.2), value: model.settings.strips.count)
     }
 
@@ -76,6 +79,7 @@ struct MixerView: View {
                 .toggleStyle(.checkbox)
         }
         .font(.caption)
+        .lineLimit(1)
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .background(Theme.obsidian.opacity(0.88))
