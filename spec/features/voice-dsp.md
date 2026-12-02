@@ -1,6 +1,6 @@
 # Voice processing (strip and bus effects)
 
-Status: Phase 3. Written 2026-11-06. Our own design. The Windows original has a gate, compressor, 3-band EQ, parametric EQ, limiter and denoiser per strip (`analysis/features/feature-catalog.md` §2). Every range and default below is our own choice.
+Status: Phase 3. Written 2026-11-06. Every range and default below is our own design.
 
 ## Strip chain
 Order: source → mono → **denoiser → gate → 3-band EQ → parametric EQ → compressor** → fader gain → **limiter** → pan → buses.

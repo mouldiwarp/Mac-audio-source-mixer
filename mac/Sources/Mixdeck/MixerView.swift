@@ -177,14 +177,6 @@ struct StripView: View {
                 LatchButton(title: "S", on: strip.solo, tint: Theme.warn) { model.update(strip.id) { $0.solo.toggle() } }
                 LatchButton(title: "M", on: strip.mute, tint: Theme.danger) { model.update(strip.id) { $0.mute.toggle() } }
             }
-            Grid(horizontalSpacing: 3, verticalSpacing: 3) {
-                GridRow {
-                    ForEach(0..<3, id: \.self) { b in assignButton(b, tint: Theme.hardwareBus) }
-                }
-                GridRow {
-                    ForEach(3..<6, id: \.self) { b in assignButton(b, tint: Theme.virtualBus) }
-                }
-            }
         }
         .padding(8)
         .frame(width: width)
@@ -210,13 +202,6 @@ struct StripView: View {
             ReductionBar(dB: fx.compOn ? m.compGainReductionDB : 0)
                 .help(String(format: "Compressor reduction %.1f dB", m.compGainReductionDB))
         }
-    }
-
-    private func assignButton(_ b: Int, tint: Color) -> some View {
-        LatchButton(title: AppSettings.busNames[b], on: strip.assign[b], tint: tint) {
-            model.update(strip.id) { $0.assign[b].toggle() }
-        }
-        .accessibilityLabel("Send to \(AppSettings.busNames[b])")
     }
 
     @ViewBuilder private var statusLine: some View {
@@ -281,16 +266,93 @@ struct SourcePicker: View {
     }
 }
 
+/// The outputs (three hardware outputs, three virtual mics) and, below them, the routing
+/// matrix that decides which strips feed which outputs.
 struct BusSection: View {
     @EnvironmentObject var model: MixerModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("BUSES").font(Theme.caption(11)).tracking(2.4).foregroundStyle(Theme.gold)
+            Text("OUTPUTS").font(Theme.caption(11)).tracking(2.4).foregroundStyle(Theme.gold)
             HStack(alignment: .top, spacing: 6) {
                 ForEach(0..<6, id: \.self) { b in BusView(bus: b) }
             }
+            Text("ROUTING").font(Theme.caption(11)).tracking(2.4).foregroundStyle(Theme.gold).padding(.top, 6)
+            RoutingMatrix()
         }
+    }
+}
+
+/// One row per strip, one column per output: a lit pad sends the strip to that output.
+struct RoutingMatrix: View {
+    @EnvironmentObject var model: MixerModel
+    static let labelWidth: CGFloat = 90
+    static let cellWidth: CGFloat = 64
+
+    var body: some View {
+        let strips = model.settings.strips
+        Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 2) {
+            GridRow {
+                Color.clear.frame(width: Self.labelWidth, height: 1)
+                ForEach(0..<6, id: \.self) { b in
+                    Text(model.settings.outputName(b))
+                        .font(Theme.caption(10.5)).tracking(0.6)
+                        .foregroundStyle(tint(b))
+                        .lineLimit(1).truncationMode(.tail)
+                        .frame(width: Self.cellWidth)
+                        .help(AppSettings.isMic(b) ? "Heard in other apps as “\(AppSettings.micDeviceName(b))”" : model.settings.outputName(b))
+                }
+            }
+            Rectangle().fill(Theme.gold.opacity(0.25)).frame(height: 1).gridCellColumns(7)
+            if strips.isEmpty {
+                Text("Add a strip to route it here.").font(.caption).foregroundStyle(Theme.dim).padding(.vertical, 4)
+            }
+            ForEach(Array(strips.enumerated()), id: \.element.id) { _, strip in
+                GridRow {
+                    Text(strip.name.isEmpty ? "Strip" : strip.name)
+                        .font(Theme.heading(11.5)).lineLimit(1).truncationMode(.tail)
+                        .frame(width: Self.labelWidth, alignment: .leading)
+                    ForEach(0..<6, id: \.self) { b in
+                        RoutePad(on: strip.assign[b], tint: tint(b)) { model.update(strip.id) { $0.assign[b].toggle() } }
+                            .frame(width: Self.cellWidth)
+                            .accessibilityLabel("Send \(strip.name) to \(model.settings.outputName(b))")
+                            .accessibilityAddTraits(strip.assign[b] ? .isSelected : [])
+                    }
+                }
+            }
+        }
+        .fixedSize()
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .gmCard()
+    }
+
+    private func tint(_ b: Int) -> Color { AppSettings.isMic(b) ? Theme.virtualBus : Theme.hardwareBus }
+}
+
+/// A round pad in the routing matrix: a glowing lamp when on, an empty ring when off.
+struct RoutePad: View {
+    let on: Bool
+    let tint: Color
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Circle().strokeBorder(on ? tint : (hover ? tint.opacity(0.6) : Theme.steel.opacity(0.45)), lineWidth: 1.2)
+                if on {
+                    Circle().fill(tint).padding(3)
+                        .overlay(Circle().fill(LinearGradient(colors: [.white.opacity(0.45), .clear], startPoint: .top, endPoint: .center)).padding(3))
+                        .shadow(color: tint.opacity(0.85), radius: 5)
+                }
+            }
+            .frame(width: 18, height: 18)
+            .frame(maxWidth: .infinity, minHeight: 22)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
     }
 }
 
@@ -302,11 +364,18 @@ struct BusView: View {
     var body: some View {
         let s = model.settings.buses[bus]
         let meter = model.busMeters[bus]
-        let tint = bus < 3 ? Theme.hardwareBus : Theme.virtualBus
+        let tint = AppSettings.isMic(bus) ? Theme.virtualBus : Theme.hardwareBus
         VStack(spacing: 6) {
-            Text(AppSettings.busNames[bus]).font(Theme.headingBold(13)).tracking(1.2).foregroundStyle(tint)
+            TextField(AppSettings.outputs[bus], text: Binding(get: { s.name ?? "" },
+                                                              set: { v in model.updateBus(bus) { $0.name = v.isEmpty ? nil : v } }))
+                .textFieldStyle(.plain)
+                .font(Theme.headingBold(12.5))
+                .multilineTextAlignment(.center)
+                .foregroundStyle(tint)
                 .shadow(color: tint.opacity(0.5), radius: 4)
-            if bus < 3 {
+                .help("Click to rename")
+                .accessibilityLabel("Output name")
+            if !AppSettings.isMic(bus) {
                 Menu {
                     Button("None") { model.setBusDevice(bus, nil) }
                     Divider()
@@ -318,7 +387,10 @@ struct BusView: View {
                 .frame(width: 70)
                 if let st = model.busStatus[bus] { Text(st).font(.caption2).foregroundStyle(Theme.warn).lineLimit(1) }
             } else {
-                Text("Mixer \(AppSettings.busNames[bus])").font(.caption2).foregroundStyle(Theme.dim)
+                Text(AppSettings.micDeviceName(bus)).font(.system(size: 9.5)).minimumScaleFactor(0.8)
+                    .foregroundStyle(Theme.dim).lineLimit(1)
+                    .frame(height: 17)
+                    .help("The microphone other apps (Zoom, Meet, OBS…) see for this output")
             }
             HStack(alignment: .bottom, spacing: 4) {
                 MeterView(l: meter.l, r: meter.r)
@@ -327,9 +399,9 @@ struct BusView: View {
             .frame(height: 210)
             LedReadout(text: FaderLaw.label(s.gainDB))
             LatchButton(title: "M", on: s.mute, tint: Theme.danger) { model.updateBus(bus) { $0.mute.toggle() } }
-                .accessibilityLabel("Mute \(AppSettings.busNames[bus])")
+                .accessibilityLabel("Mute \(model.settings.outputName(bus))")
             LatchButton(title: s.fx.monoOut ? "FX·MONO" : "FX", on: s.fx.anyBusBlockOn || s.inserts.contains { !$0.bypass }) { showFx.toggle() }
-                .accessibilityLabel("Processing for \(AppSettings.busNames[bus])")
+                .accessibilityLabel("Processing for \(model.settings.outputName(bus))")
                 .popover(isPresented: $showFx, arrowEdge: .leading) { BusFxEditor(bus: bus).environmentObject(model) }
         }
         .padding(6)

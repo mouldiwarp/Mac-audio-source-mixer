@@ -124,7 +124,7 @@ extension MixerModel {
         let owner: String
         switch t {
         case .strip(let i): owner = settings.strips[i].name
-        case .bus(let b): owner = AppSettings.busNames[b]
+        case .bus(let b): owner = settings.outputName(b)
         }
         p.showEditor(title: "\(s.name) — \(owner)") { [weak self] in self?.saveNow() }
     }

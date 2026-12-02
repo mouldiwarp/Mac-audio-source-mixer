@@ -2,7 +2,7 @@
 //
 // Master clock: the hidden 6-channel "Mixdeck Feed" device. Each of its IO
 // cycles pulls every strip's source at 48 kHz, mixes into six buses, writes
-// B1..B3 to the feed and pushes A1..A3 to hardware outputs.
+// the three mic mixes to the feed and pushes outputs 1-3 to hardware.
 //
 // Threads: the control functions may be called from any one non-real-time
 // thread (the app's main thread). The real-time threads never block.
@@ -19,7 +19,7 @@
 #include <stdint.h>
 
 #define MIXER_MAX_STRIPS 8
-enum { MIXER_BUS_A1, MIXER_BUS_A2, MIXER_BUS_A3, MIXER_BUS_B1, MIXER_BUS_B2, MIXER_BUS_B3, MIXER_NUM_BUSES };
+enum { MIXER_BUS_OUT1, MIXER_BUS_OUT2, MIXER_BUS_OUT3, MIXER_BUS_MIC1, MIXER_BUS_MIC2, MIXER_BUS_MIC3, MIXER_NUM_BUSES };
 #define MIXER_NUM_HW_BUSES 3
 
 typedef struct Mixer Mixer;

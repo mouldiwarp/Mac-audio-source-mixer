@@ -40,7 +40,8 @@ struct ControlError: Error, CustomStringConvertible {
 
 /// A parsed path, e.g. `Strip[0].Comp.Ratio` -> scope strip, index 0, key "comp.ratio".
 struct ControlPath: Hashable {
-    enum Scope: String { case strip, bus, recorder, scene, balance }
+    /// `.bus` is written `Output[i]` (older `Bus[i]` paths are still accepted).
+    enum Scope: String { case strip, bus = "output", recorder, scene, balance }
     let scope: Scope
     let index: Int?
     let key: String          // lower-case, may itself contain "[n]" (recorder arms)
@@ -49,7 +50,7 @@ struct ControlPath: Hashable {
         let head: String
         switch scope {
         case .strip: head = "Strip[\(index ?? 0)]"
-        case .bus: head = "Bus[\(index ?? 0)]"
+        case .bus: head = "Output[\(index ?? 0)]"
         case .recorder: head = "Recorder"
         case .scene: head = "Scene"
         case .balance: head = "Balance"
@@ -68,10 +69,20 @@ struct ControlPath: Hashable {
             index = n
             head = String(head[..<open])
         }
+        if head == "bus" { head = "output" }
         guard let scope = Scope(rawValue: head) else { throw ControlError("unknown object '\(head)'") }
         if (scope == .strip || scope == .bus) && index == nil { throw ControlError("'\(head)' needs an index, e.g. \(head.capitalized)[0]") }
         guard !key.isEmpty else { throw ControlError("bad path '\(s)'") }
-        return ControlPath(scope: scope, index: index, key: key)
+        return ControlPath(scope: scope, index: index, key: legacyKeys[key] ?? key.replacingOccurrences(of: "armbus[", with: "armoutput["))
+    }
+
+    /// Paths saved by earlier versions (MIDI mappings, shortcuts, scripts) keep working.
+    private static let legacyKeys = ["a1": "out1", "a2": "out2", "a3": "out3", "b1": "mic1", "b2": "mic2", "b3": "mic3"]
+
+    /// Rewrites a stored path in the current form; returns it unchanged if it does not parse.
+    static func modernized(_ raw: String) -> String {
+        guard let p = try? parse(raw) else { return raw }
+        return p.canonical
     }
 
     /// OSC address -> path: `/strip/0/comp/ratio` -> `strip[0].comp.ratio`.
@@ -117,7 +128,7 @@ struct ControlRouter {
         "gain": n(\.gainDB, -60...12, gain: true),
         "pan": n(\.pan, -1...1),
         "mono": b(\.mono), "mute": b(\.mute), "solo": b(\.solo),
-        "a1": assign(0), "a2": assign(1), "a3": assign(2), "b1": assign(3), "b2": assign(4), "b3": assign(5),
+        "out1": assign(0), "out2": assign(1), "out3": assign(2), "mic1": assign(3), "mic2": assign(4), "mic3": assign(5),
         "denoiser": b(\.fx.denoiseOn), "gate": b(\.fx.gateOn), "eq": b(\.fx.eq3On), "peq": b(\.fx.peqOn),
         "comp": b(\.fx.compOn), "limiter": b(\.fx.limiterOn),
         "denoiser.amount": n(\.fx.denoiseAmount, 0...1),
@@ -146,8 +157,7 @@ struct ControlRouter {
 
     /// Display form of a key: "comp.ratio" -> "Comp.Ratio", "armstrip[2]" -> "ArmStrip[2]".
     nonisolated static func displayKey(_ key: String) -> String {
-        let special = ["a1": "A1", "a2": "A2", "a3": "A3", "b1": "B1", "b2": "B2", "b3": "B3", "eq": "EQ", "peq": "PEQ",
-                       "armstrip": "ArmStrip", "armbus": "ArmBus"]
+        let special = ["eq": "EQ", "peq": "PEQ", "armstrip": "ArmStrip", "armoutput": "ArmOutput"]
         return key.split(separator: ".").map { part -> String in
             var p = String(part), suffix = ""
             if let i = p.firstIndex(of: "[") { suffix = String(p[i...]); p = String(p[..<i]) }
@@ -158,14 +168,14 @@ struct ControlRouter {
     /// Every path for pickers (MIDI learn, shortcuts), for the strips that exist now.
     static func allPaths(stripCount: Int) -> [String] {
         var out: [String] = []
-        let order = ["gain", "pan", "mute", "solo", "mono", "a1", "a2", "a3", "b1", "b2", "b3",
+        let order = ["gain", "pan", "mute", "solo", "mono", "out1", "out2", "out3", "mic1", "mic2", "mic3",
                      "denoiser", "gate", "eq", "peq", "comp", "limiter",
                      "denoiser.amount", "gate.threshold", "eq.low", "eq.mid", "eq.high",
                      "comp.threshold", "comp.ratio", "comp.makeup", "limiter.ceiling", "play", "loop", "balance", "trim"]
         for i in 0..<stripCount { for k in order { out.append("Strip[\(i)].\(displayKey(k))") } }
-        for i in 0..<6 { for k in ["gain", "mute", "mono", "peq", "limiter"] { out.append("Bus[\(i)].\(displayKey(k))") } }
+        for i in 0..<6 { for k in ["gain", "mute", "mono", "peq", "limiter"] { out.append("Output[\(i)].\(displayKey(k))") } }
         out += ["Recorder.Record", "Recorder.Pause", "Balance.Run"]
-        out += (0..<stripCount).map { "Recorder.ArmStrip[\($0)]" } + (0..<6).map { "Recorder.ArmBus[\($0)]" }
+        out += (0..<stripCount).map { "Recorder.ArmStrip[\($0)]" } + (0..<6).map { "Recorder.ArmOutput[\($0)]" }
         return out
     }
 
@@ -179,7 +189,7 @@ struct ControlRouter {
             guard let sp = Self.stripParams[p.key] else { throw ControlError("unknown strip parameter '\(p.key)'") }
             return sp.kind
         case .bus:
-            guard let bp = Self.busParams[p.key] else { throw ControlError("unknown bus parameter '\(p.key)'") }
+            guard let bp = Self.busParams[p.key] else { throw ControlError("unknown output parameter '\(p.key)'") }
             return bp.kind
         case .recorder:
             if ["record", "pause"].contains(p.key) || armIndex(p.key) != nil { return .bool }
@@ -194,7 +204,7 @@ struct ControlRouter {
     }
 
     private func armIndex(_ key: String) -> (bus: Bool, index: Int)? {
-        for (prefix, bus) in [("armstrip[", false), ("armbus[", true)] where key.hasPrefix(prefix) && key.hasSuffix("]") {
+        for (prefix, bus) in [("armstrip[", false), ("armoutput[", true)] where key.hasPrefix(prefix) && key.hasSuffix("]") {
             if let n = Int(key.dropFirst(prefix.count).dropLast()) { return (bus, n) }
         }
         return nil
@@ -205,7 +215,7 @@ struct ControlRouter {
         return model.settings.strips[i]
     }
     private func busIndex(_ p: ControlPath) throws -> Int {
-        guard let i = p.index, (0..<6).contains(i) else { throw ControlError("no bus \(p.index ?? -1)") }
+        guard let i = p.index, (0..<6).contains(i) else { throw ControlError("no output \(p.index ?? -1)") }
         return i
     }
 
@@ -226,7 +236,7 @@ struct ControlRouter {
             return .number(sp.get(s))
         case .bus:
             let i = try busIndex(p)
-            guard let bp = Self.busParams[p.key] else { throw ControlError("unknown bus parameter '\(p.key)'") }
+            guard let bp = Self.busParams[p.key] else { throw ControlError("unknown output parameter '\(p.key)'") }
             return .number(bp.get(model.settings.buses[i]))
         case .recorder:
             let r = model.recorderState

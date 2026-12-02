@@ -34,7 +34,7 @@ struct MenuBarContent: View {
         Button("Show Mixer") {
             delegate.showMixer(open: { openWindow(id: "mixer") })
         }
-        Button(model.allVirtualMuted ? "Unmute Virtual Mics (B1–B3)" : "Mute Virtual Mics (B1–B3)") {
+        Button(model.allVirtualMuted ? "Unmute Mixdeck Mics" : "Mute Mixdeck Mics") {
             model.toggleVirtualMute()
         }
         Divider()

@@ -101,7 +101,7 @@ if [ "$APP_ONLY" -eq 0 ]; then
     sudo "$MAC/scripts/install-driver.sh"
     # Give Core Audio a moment to come back before the app looks for the driver.
     for _ in $(seq 1 30); do
-        system_profiler SPAudioDataType 2>/dev/null | grep -q "Mixer B1" && break
+        system_profiler SPAudioDataType 2>/dev/null | grep -q "Mixdeck Mic 1" && break
         sleep 1
     done
 fi
@@ -122,6 +122,6 @@ The first time it runs, macOS asks for:
   - System Audio Recording access, to capture app and system audio
 Allow both. If a prompt was missed, use System Settings > Privacy & Security.
 
-Pick "Mixer B1", "Mixer B2" or "Mixer B3" as the microphone in other apps to hear the mix.
+Pick "Mixdeck Mic 1", "Mixdeck Mic 2" or "Mixdeck Mic 3" as the microphone in other apps to hear the mix.
 To remove Mixdeck later: ./install.sh --uninstall
 EOF

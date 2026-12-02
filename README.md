@@ -40,9 +40,9 @@ Released under the [MIT License](LICENSE). It installs an audio driver and is pr
 
 # Details (`mac/`)
 
-A multi-source mixer with three virtual microphones ("Mixer B1", "Mixer B2" and "Mixer B3") and three hardware output buses. Specs: `../spec/features/mixer.md`, `../spec/features/virtual-devices.md` and `../spec/features/voice-dsp.md`.
+A multi-source mixer with three virtual microphones ("Mixdeck Mic 1", "Mixdeck Mic 2" and "Mixdeck Mic 3") and three hardware outputs. A routing matrix sets which strips feed which outputs, and every output can be renamed. Specs: `../spec/features/mixer.md`, `../spec/features/virtual-devices.md` and `../spec/features/voice-dsp.md`.
 
-Each strip has an **FX** button that opens its voice chain: denoiser, gate, 3-band EQ, 6-band parametric EQ, compressor with transfer curve, and limiter, plus presets. Each bus has an **FX** button for its parametric EQ, limiter and Stereo/Mono mode.
+Each strip has an **FX** button that opens its voice chain: denoiser, gate, 3-band EQ, 6-band parametric EQ, compressor with transfer curve, and limiter, plus presets. Each output has an **FX** button for its parametric EQ, limiter and Stereo/Mono mode.
 
 Plug-ins and balance (`../spec/features/plugins-and-balance.md`):
 - **Plug-ins:** add Audio Unit effects (T-RackS, AmpliTube, TONEX and so on) under **Plug-ins** in a strip's or bus's FX panel. There are 4 slots per strip or bus, each with Edit and bypass.
@@ -87,22 +87,22 @@ Colours, fonts and surfaces are in `Sources/Mixdeck/Style.swift`; the controls a
 
 ## Command-line checks
     .build/debug/mixdeck-cli list
-    .build/debug/mixdeck-cli selftest            # routing: tone -> B2 only, read back from all three mics
-    .build/debug/mixdeck-cli run --strip "AXE IO:1,1>B1,A1" --strip "BRIO>B1" --strip "system>B1" --a1 "LU28R55" --seconds 3600 --quiet
+    .build/debug/mixdeck-cli selftest            # routing: tone -> Mic 2 only, read back from all three mics
+    .build/debug/mixdeck-cli run --strip "AXE IO:1,1>MIC1,OUT1" --strip "BRIO>MIC1" --strip "system>MIC1" --out1 "LU28R55" --seconds 3600 --quiet
 
 Settings: `~/Library/Application Support/Mixdeck/settings.json`.
 
 ## Using the mix in Google Meet (and other browser calls)
-Chrome lists the buses as ordinary microphones: `Mixer B1 (Virtual)`, `Mixer B2 (Virtual)` and `Mixer B3 (Virtual)`, at 48 kHz stereo. Checked 2026-11-06 in Chrome on meet.google.com.
-1. In Mixdeck, assign what people should hear to B1. Strips go to B1 by default.
-2. In Meet, open ⋮ → Settings → Audio → Microphone, and choose **Mixer B1 (Virtual)**. Meet keeps using its default microphone (e.g. a webcam) until you change this, and may switch back if that device is unplugged.
+Chrome lists the virtual mics as ordinary microphones: `Mixdeck Mic 1 (Virtual)`, `Mixdeck Mic 2 (Virtual)` and `Mixdeck Mic 3 (Virtual)`, at 48 kHz stereo.
+1. In Mixdeck's routing matrix, route what people should hear to Mic 1. New strips go to Mic 1 by default.
+2. In Meet, open ⋮ → Settings → Audio → Microphone, and choose **Mixdeck Mic 1 (Virtual)**. Meet keeps using its default microphone (e.g. a webcam) until you change this, and may switch back if that device is unplugged.
 3. If no microphones appear, turn on Google Chrome in System Settings → Privacy & Security → Microphone.
 
 Things to watch:
-- Keep any strip carrying Chrome or System audio off B1. Otherwise the people on the call hear themselves back. Send it to an A bus (your headphones) instead.
+- Keep any strip carrying Chrome or System audio off Mic 1. Otherwise the people on the call hear themselves back. Route it to Out 1 (your headphones) instead.
 - Meet runs its own noise cancellation, echo cancellation and automatic level control on the microphone. Turn off Settings → Audio → Noise cancellation for music. The level control can't be turned off.
 - Meet sends the microphone in mono, so pan doesn't carry to the call.
-- Use B2 or B3 for a second mix, e.g. speech-only for the call and a full mix for a recording.
+- Use Mic 2 or Mic 3 for a second mix, e.g. speech-only for the call and a full mix for a recording.
 
 ## Known limits
 - The app is ad-hoc signed, so macOS may ask for Microphone and System Audio Recording permission again after each rebuild (permission is tied to the exact build). A stable signing identity would stop that.

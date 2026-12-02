@@ -1,11 +1,11 @@
 # Control and recording
 
-Status: Phase 4. Written 2026-11-06. This is our own design. From the Windows original it takes only these concepts: the recorder arm, mode and format options; the `Strip[i].X = v;` script grammar; MIDI learn; and global shortcuts (`analysis/features/feature-catalog.md` §5–6). Ranges, defaults, ports and the parameter list are our own choices.
+Status: Phase 4. Written 2026-11-06, revised 2026-12-02 (output names). Ranges, defaults, ports and the parameter list are our own design.
 
 ## 1. Recorder
 - **Arm:** any of the 6 buses and any of the 8 strips can be armed. A strip is recorded post-fader and post-pan, which is what its meter shows. A bus is recorded as it is sent out.
 - **One track per armed item.** One armed item gives one file. Several armed items give one file each, all started on the same mix cycle, so the tracks are sample-aligned. This is multitrack mode.
-- **File name:** `<prefix> YYYY-MM-DD at HHhMMmSSs`. With more than one track, ` - <item>` is added, for example ` - B1` or ` - Mic`.
+- **File name:** `<prefix> YYYY-MM-DD at HHhMMmSSs`. With more than one track, ` - <item>` is added, for example ` - Mic 1` or ` - Voice` (the output or strip name).
   - Prefix default: `Record`.
   - Directory default: `~/Music/Mixdeck Recordings`. It is created if missing.
 - **Formats:**
@@ -45,7 +45,7 @@ One list of parameter paths serves the control API, OSC, MIDI and shortcuts. Ind
 | `Strip[i].Gain` | −60 … 12 dB |
 | `Strip[i].Pan` | −1 … 1 |
 | `Strip[i].Mono` `.Mute` `.Solo` | 0/1 |
-| `Strip[i].A1` … `.A3`, `.B1` … `.B3` | 0/1 (assign) |
+| `Strip[i].Out1` … `.Out3`, `.Mic1` … `.Mic3` | 0/1 (routing) |
 | `Strip[i].Denoiser` `.Gate` `.EQ` `.PEQ` `.Comp` `.Limiter` | 0/1 (block on/off) |
 | `Strip[i].Denoiser.Amount` | 0 … 1 |
 | `Strip[i].Gate.Threshold` | −80 … 0 dB |
@@ -56,13 +56,14 @@ One list of parameter paths serves the control API, OSC, MIDI and shortcuts. Ind
 | `Strip[i].Limiter.Ceiling` | −24 … 0 dB |
 | `Strip[i].Play` `.Loop` | 0/1 (file player strips) |
 | `Strip[i].Label` | string |
-| `Bus[i].Gain` | −60 … 12 dB (i: 0–5 = A1, A2, A3, B1, B2, B3) |
-| `Bus[i].Mute` `.Mono` `.PEQ` `.Limiter` | 0/1 |
+| `Output[i].Gain` | −60 … 12 dB (i: 0–5 = Out 1, Out 2, Out 3, Mic 1, Mic 2, Mic 3) |
+| `Output[i].Mute` `.Mono` `.PEQ` `.Limiter` | 0/1 |
 | `Recorder.Record` | 1 = start (or resume), 0 = stop |
 | `Recorder.Pause` | 0/1 |
-| `Recorder.ArmStrip[i]` `Recorder.ArmBus[i]` | 0/1 |
+| `Recorder.ArmStrip[i]` `Recorder.ArmOutput[i]` | 0/1 |
 | `Scene.Load` `Scene.Save` | string (scene name) |
 
+- Older paths are still accepted and mean the same: `Bus[i]` for `Output[i]`, `.A1`–`.A3` for `.Out1`–`.Out3`, `.B1`–`.B3` for `.Mic1`–`.Mic3`, and `ArmBus` for `ArmOutput`. Saved MIDI mappings and shortcuts are rewritten to the new paths when settings load.
 - Out-of-range numbers are clamped.
 - Indices for strips that don't exist, unknown paths and wrong value types are errors.
 - Set-only paths are `Scene.*`. Every other path can be read.
@@ -72,13 +73,13 @@ One list of parameter paths serves the control API, OSC, MIDI and shortcuts. Ind
 - Requests are UTF-8 statements, each ended by `;` or a newline:
   - `Path = value;` sets a value. There is no reply unless the statement fails.
   - `Path;` reads a value. The reply is `Path = value;` on its own line.
-  - Several statements may share a line: `Strip[0].Mute = 1; Bus[3].Gain = -6;`.
+  - Several statements may share a line: `Strip[0].Mute = 1; Output[3].Gain = -6;`.
 - An error is answered with `error: <message>` on its own line. The connection stays open.
 - Up to 8 clients at once.
 
 ## 5. OSC bridge
 - Off by default. When on, it listens on **UDP 127.0.0.1:9000** (port configurable).
-- **Address:** the parameter path with `/` in place of `.` and `[i]`, matched case-insensitively. For example `/strip/0/gain` and `/bus/3/mute`.
+- **Address:** the parameter path with `/` in place of `.` and `[i]`, matched case-insensitively. For example `/strip/0/gain` and `/output/3/mute`.
 - **Arguments:**
   - One `f`, `i` or `s` argument sets the value.
   - For boolean paths, any value above 0.5 is on.
@@ -112,11 +113,11 @@ One list of parameter paths serves the control API, OSC, MIDI and shortcuts. Ind
 - Scenes can be saved, loaded and deleted from the mixer window and the menu-bar item, and loaded through the control paths.
 
 ## Acceptance (Phase 4)
-1. A 10-minute recording of B1 plus a strip, in WAV 24-bit, CAF float and M4A, opens in QuickTime. The tracks have the same length to the sample, and no samples are dropped.
+1. A 10-minute recording of Mic 1 plus a strip, in WAV 24-bit, CAF float and M4A, opens in QuickTime. The tracks have the same length to the sample, and no samples are dropped.
 2. Pre-record of 5 s: the file starts 5 s before Record was pressed.
-3. A file strip plays an MP3 into B1, loops seamlessly, and stops and rewinds correctly.
+3. A file strip plays an MP3 into Mic 1, loops seamlessly, and stops and rewinds correctly.
 4. `printf 'Strip[0].Gain = -10;\nStrip[0].Gain;\n' | nc 127.0.0.1 9040` returns `Strip[0].Gain = -10.0;`, and the fader moves.
 5. OSC `/strip/0/mute 1` mutes strip 1, and a query returns its state.
 6. A MIDI CC learned to `Strip[0].Gain` moves the fader, and a learned note toggles mute.
-7. A global shortcut toggles `Bus[3].Mute` while another app is in front.
+7. A global shortcut toggles `Output[3].Mute` while another app is in front.
 8. Saving a scene, changing the mix and loading the scene restores it, without changing sources.

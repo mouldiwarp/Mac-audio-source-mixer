@@ -268,7 +268,7 @@ struct BusFxEditor: View {
         let meters = model.busFx[bus]
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("BUS \(AppSettings.busNames[bus])").font(Theme.headingBold(15)).tracking(1.6).foregroundStyle(Theme.gold)
+                Text(model.settings.outputName(bus).uppercased()).font(Theme.headingBold(15)).tracking(1.6).foregroundStyle(Theme.gold)
                 Spacer()
                 Picker("Mode", selection: bind(\.monoOut)) {
                     Text("Stereo").tag(false)

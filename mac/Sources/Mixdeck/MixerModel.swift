@@ -147,7 +147,7 @@ final class MixerModel: ObservableObject {
         guard let feed = AudioDevices.device(uid: AudioDevices.feedUID) else {
             engineError = driverState == .notBundled
                 ? "The Mixdeck driver is not installed. Run: sudo mac/scripts/install-driver.sh"
-                : "The Mixdeck audio driver is not installed, so the Mixer B1–B3 microphones are missing."
+                : "The Mixdeck audio driver is not installed, so the Mixdeck Mic 1–3 microphones are missing."
             return
         }
         var err = [CChar](repeating: 0, count: 256)

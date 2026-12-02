@@ -1,6 +1,6 @@
 # Plug-in inserts and level balance
 
-Status: Phase 5 (owner-selected subset). Written 2026-11-06. This is our own design. The plug-in insert replaces the Windows "virtual insert" concept (`analysis/features/feature-catalog.md`, `Strip[i].VAIO`). Level balance has no counterpart in the original.
+Status: Phase 5 (owner-selected subset). Written 2026-11-06. This is our own design.
 
 ## 1. Plug-in inserts (Audio Units)
 - **Format:** Audio Unit effects, v2 and v3: types `aufx` (effect) and `aumf` (music effect). These are the formats in which IK Multimedia, Waves, FabFilter, Apple and others ship on macOS.
@@ -46,7 +46,7 @@ Status: Phase 5 (owner-selected subset). Written 2026-11-06. This is our own des
   - `Balance.Run` (set 1 to start a measurement using the current window; set only).
 
 ## Acceptance (Phase 5 subset)
-1. An IK Multimedia AU (or any AU effect) loads on a strip, shows its own window, processes audio heard on B1, bypasses cleanly, and comes back with the same settings after a relaunch.
+1. An IK Multimedia AU (or any AU effect) loads on a strip, shows its own window, processes audio heard on Mic 1, bypasses cleanly, and comes back with the same settings after a relaunch.
 2. A failing or missing plug-in never interrupts the mix: the slot passes audio through.
 3. Offline: the loudness meter reads a 1 kHz sine at −20 dBFS (both channels) as −20.0 ± 0.2 LUFS, and its gating ignores silence.
 4. Two strips with a 10 dB level difference come out within 0.5 LU of each other after a balance. Trims of +2 and −1 dB survive a re-balance.
