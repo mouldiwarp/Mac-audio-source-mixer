@@ -15,14 +15,12 @@ public final class ProcessTap {
     public enum TapError: Error, CustomStringConvertible {
         case noMatchingProcess([String])
         case createTap(OSStatus)
-        case noOutputDevice
         case createAggregate(OSStatus)
 
         public var description: String {
             switch self {
             case .noMatchingProcess(let ids): return "no running process plays audio for \(ids.joined(separator: ", "))"
             case .createTap(let st): return "creating the process tap failed (OSStatus \(st)); check System Audio Recording permission"
-            case .noOutputDevice: return "no default output device to clock the tap"
             case .createAggregate(let st): return "creating the tap's aggregate device failed (OSStatus \(st))"
             }
         }
@@ -35,6 +33,8 @@ public final class ProcessTap {
     /// contains the clock device's own inputs (if it has any) before the tap.
     public let channelA: UInt32
     public let channelB: UInt32
+    /// The aggregate's clock device UID (nil: tap only), for diagnostics.
+    public private(set) var clockUID: String?
     private let tapID: AudioObjectID
 
     public init(_ target: Target) throws {
@@ -58,28 +58,45 @@ public final class ProcessTap {
         let st = AudioHardwareCreateProcessTap(desc, &tap)
         guard st == noErr, tap != kAudioObjectUnknown else { throw TapError.createTap(st) }
 
-        guard let outputUID = ProcessTap.defaultOutputUID() else {
-            AudioHardwareDestroyProcessTap(tap)
-            throw TapError.noOutputDevice
-        }
-        let agg: [String: Any] = [
-            kAudioAggregateDeviceNameKey: "Mixdeck Tap",
-            kAudioAggregateDeviceUIDKey: "Mixdeck_Tap_" + UUID().uuidString,
-            kAudioAggregateDeviceMainSubDeviceKey: outputUID,
-            kAudioAggregateDeviceIsPrivateKey: true,
-            kAudioAggregateDeviceIsStackedKey: false,
-            kAudioAggregateDeviceTapAutoStartKey: true,
-            kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: outputUID]],
-            kAudioAggregateDeviceTapListKey: [[
-                kAudioSubTapDriftCompensationKey: true,
-                kAudioSubTapUIDKey: desc.uuid.uuidString,
-            ]],
-        ]
+        // The aggregate's clock: Mixdeck's own feed device first. The engine runs on that clock,
+        // so the tap needs no drift correction against it, and no hardware interface is touched.
+        // Clocking it on the default output (the old way) left a private aggregate running on
+        // that interface, which made QuickTime stop movie recordings with "media changed"
+        // (docs/decisions.md, 2026-12-09). Then a tap-only aggregate; the default output last.
+        var clocks: [String?] = [AudioDevices.feedUID, nil]
+        if let out = ProcessTap.defaultOutputUID() { clocks.append(out) }
         var aggID = AudioObjectID(kAudioObjectUnknown)
-        let ast = AudioHardwareCreateAggregateDevice(agg as CFDictionary, &aggID)
-        guard ast == noErr, aggID != kAudioObjectUnknown else {
+        var lastStatus: OSStatus = noErr
+        for clock in clocks {
+            var agg: [String: Any] = [
+                kAudioAggregateDeviceNameKey: "Mixdeck Tap",
+                kAudioAggregateDeviceUIDKey: "Mixdeck_Tap_" + UUID().uuidString,
+                kAudioAggregateDeviceIsPrivateKey: true,
+                kAudioAggregateDeviceIsStackedKey: false,
+                kAudioAggregateDeviceTapAutoStartKey: true,
+                kAudioAggregateDeviceTapListKey: [[
+                    kAudioSubTapDriftCompensationKey: true,
+                    kAudioSubTapUIDKey: desc.uuid.uuidString,
+                ]],
+            ]
+            if let clock {
+                agg[kAudioAggregateDeviceMainSubDeviceKey] = clock
+                agg[kAudioAggregateDeviceSubDeviceListKey] = [[kAudioSubDeviceUIDKey: clock]]
+            }
+            var id = AudioObjectID(kAudioObjectUnknown)
+            lastStatus = AudioHardwareCreateAggregateDevice(agg as CFDictionary, &id)
+            guard lastStatus == noErr, id != kAudioObjectUnknown else { continue }
+            // Usable only if the tap's two channels show up as inputs at a real rate.
+            if AudioDevices.channels(id, kAudioObjectPropertyScopeInput) >= 2 && AudioDevices.rate(id) > 0 {
+                aggID = id
+                clockUID = clock
+                break
+            }
+            AudioHardwareDestroyAggregateDevice(id)
+        }
+        guard aggID != kAudioObjectUnknown else {
             AudioHardwareDestroyProcessTap(tap)
-            throw TapError.createAggregate(ast)
+            throw TapError.createAggregate(lastStatus)
         }
         tapID = tap
         deviceID = aggID

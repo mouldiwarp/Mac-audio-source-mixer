@@ -5,7 +5,7 @@ Status: Phase 2. Written 2026-11-06, revised 2026-12-02 (named outputs and the r
 ## Topology
 - Up to **8 input strips**. Each strip has one **source**:
   - `device`: a hardware input device (an audio interface or a webcam mic), plus a channel pair (L, R). Picking the same channel twice gives a mono source.
-  - `systemAudio`: all system audio, except the mixer's own output. It is captured with a process tap inside a private aggregate device clocked by the default output. The tap's channels come after any input channels of that device.
+  - `systemAudio`: all system audio, except the mixer's own output. It is captured with a process tap inside a private aggregate device clocked by Mixdeck's own feed device (the engine's clock), with drift compensation on the tap. No hardware interface is part of the aggregate. If that aggregate can't be made, a tap-only aggregate is tried, then one clocked by the default output. The tap's channels are the aggregate's last two inputs.
   - `app`: the audio of one or more running apps, chosen by bundle ID (Safari, Chrome, Music and so on).
 - **6 outputs** (buses internally, in this order):
   - Out 1, Out 2, Out 3: hardware outputs (headphones, speakers). Each has an output device, or none.
