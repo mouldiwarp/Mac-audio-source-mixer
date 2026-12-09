@@ -20,6 +20,8 @@ final class MixerModel: ObservableObject {
     @Published private(set) var stripFx: [FxMeters] = Array(repeating: FxMeters(), count: Int(MIXER_MAX_STRIPS))
     @Published private(set) var busFx: [FxMeters] = Array(repeating: FxMeters(), count: 6)
     @Published private(set) var stripUnderruns: [UInt64] = Array(repeating: 0, count: Int(MIXER_MAX_STRIPS))
+    /// Auto level per strip: gain in 0.1 dB steps, and whether it is holding (gated).
+    @Published private(set) var stripAuto: [AutoReading] = Array(repeating: AutoReading(), count: Int(MIXER_MAX_STRIPS))
     @Published private(set) var busStatus: [String?] = [nil, nil, nil]
     /// Engine state only (driver missing, engine not running); other problems are `notices`.
     @Published var engineError: String?
@@ -88,6 +90,10 @@ final class MixerModel: ObservableObject {
         startControl()
         meterTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.pollMeters() }
+        }
+        // Access granted in System Settings shows up when the user comes back.
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshMicrophoneAuthorization() }
         }
         if driverState == .missing || driverState == .outdated {
             // After launch has settled, so the alert is not shown from inside view setup.
@@ -158,6 +164,7 @@ final class MixerModel: ObservableObject {
         mixer = m
         engineError = nil
         for i in settings.strips.indices { applyStrip(i) }
+        syncAutoLevel()
         for b in 0..<6 { applyBus(b) }
         loadAllInserts()
         startMixer()
@@ -212,6 +219,7 @@ final class MixerModel: ObservableObject {
     }
 
     private func attachSource(_ i: Int) {
+        defer { syncAutoLevel() }
         guard let m = mixer else { return }
         let s = settings.strips[i]
         MixerStripDetach(m, Int32(i))
@@ -280,6 +288,7 @@ final class MixerModel: ObservableObject {
         rearmRecorder()
         status[id] = nil
         for i in idx..<settings.strips.count { applyStrip(i) }
+        syncAutoLevel()
         scheduleSave()
     }
 
@@ -307,6 +316,7 @@ final class MixerModel: ObservableObject {
         for b in 0..<6 { MixerStripSetAssign(m, Int32(i), Int32(b), s.assign[b]) }
         var fx = s.fx.cParams
         MixerStripSetFx(m, Int32(i), &fx)
+        syncAutoLevel()
         scheduleSave()
     }
 
@@ -442,6 +452,8 @@ final class MixerModel: ObservableObject {
         stripMeters = zip(stripMeters, strips).map { Meter(l: max($1.peakL, $0.l * fall), r: max($1.peakR, $0.r * fall)) }
         busMeters = zip(busMeters, buses).map { Meter(l: max($1.peakL, $0.l * fall), r: max($1.peakR, $0.r * fall)) }
         stripUnderruns = strips.map(\.underruns)
+        let auto = strips.map { AutoReading(gainDB: ($0.autoGainDB * 10).rounded() / 10, holding: $0.autoHolding) }
+        if auto != stripAuto { stripAuto = auto }
         // Indicators: hold the gain-reduction peak and let it fall back gently.
         stripFx = zip(stripFx, strips).map { old, new in smoothFx(old, new.fx) }
         busFx = zip(busFx, buses).map { old, new in smoothFx(old, new.fx) }
@@ -500,12 +512,18 @@ final class MixerModel: ObservableObject {
 
     // MARK: Permissions
 
-    var microphoneAuthorized: Bool { AVCaptureDevice.authorizationStatus(for: .audio) == .authorized }
+    /// Cached: the view redraws with every meter tick, and each status query is an IPC to tccd.
+    @Published private(set) var microphoneAuthorized = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+
+    func refreshMicrophoneAuthorization() {
+        let ok = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        if ok != microphoneAuthorized { microphoneAuthorized = ok }
+    }
 
     func requestMicrophone() {
         AVCaptureDevice.requestAccess(for: .audio) { _ in
             Task { @MainActor in
-                self.objectWillChange.send()
+                self.refreshMicrophoneAuthorization()
                 for i in self.settings.strips.indices { self.attachSource(i) }
             }
         }

@@ -30,3 +30,9 @@ extension FxSetting {
         return FxCompStaticCurve(&k, inDB)
     }
 }
+
+extension AutoLevelSetting {
+    var cParams: LevellerParams {
+        LevellerParams(targetLUFS: targetLUFS, gateLUFS: gateLUFS, rangeDB: rangeDB, speed: Int32(speed))
+    }
+}

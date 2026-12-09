@@ -14,6 +14,7 @@
 #include "VoiceFx.h"
 #include "StereoRing.h"
 #include "Loudness.h"
+#include "Leveller.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -32,6 +33,8 @@ typedef struct {
     bool attached;             // has a source (strip) or device (A bus)
     bool running;              // audio flowing (false while priming)
     FxMeters fx;               // voice chain indicators (spec/features/voice-dsp.md)
+    float autoGainDB;          // strips: current auto-level gain (plugins-and-balance.md §3)
+    bool autoHolding;          // strips: auto level is holding (below the gate)
 } MixerChannelStats;
 
 typedef struct {
@@ -107,6 +110,12 @@ void MixerBusSetInsert(Mixer *m, int bus, int slot, MixerInsert *ins);
 // ---- Loudness (spec/features/plugins-and-balance.md §2) ---------------------------
 // Pre-fader 100 ms K-weighted blocks of a strip; see LoudnessBlocks().
 uint32_t MixerStripLoudnessBlocks(Mixer *m, int strip, float *out, uint32_t max, uint64_t since, uint64_t *total);
+
+// ---- Auto level (spec/features/plugins-and-balance.md §3) --------------------------
+// on: this strip is levelled. Switching on (or attaching a new source) restarts
+// its loudness estimate. Params apply to every levelled strip.
+void MixerStripSetAutoLevel(Mixer *m, int strip, bool on);
+void MixerSetAutoLevelParams(Mixer *m, const LevellerParams *p);
 
 // Peaks reset on each call.
 void MixerGetStats(Mixer *m, MixerStats *out);

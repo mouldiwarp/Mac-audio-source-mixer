@@ -174,7 +174,8 @@ struct ControlRouter {
                      "comp.threshold", "comp.ratio", "comp.makeup", "limiter.ceiling", "play", "loop", "balance", "trim"]
         for i in 0..<stripCount { for k in order { out.append("Strip[\(i)].\(displayKey(k))") } }
         for i in 0..<6 { for k in ["gain", "mute", "mono", "peq", "limiter"] { out.append("Output[\(i)].\(displayKey(k))") } }
-        out += ["Recorder.Record", "Recorder.Pause", "Balance.Run"]
+        out += ["Recorder.Record", "Recorder.Pause", "Balance.Run", "Balance.Auto", "Balance.Target", "Balance.Gate",
+                "Balance.Range", "Balance.Speed"]
         out += (0..<stripCount).map { "Recorder.ArmStrip[\($0)]" } + (0..<6).map { "Recorder.ArmOutput[\($0)]" }
         return out
     }
@@ -185,6 +186,7 @@ struct ControlRouter {
             if p.key == "play" { return .bool }
             if p.key == "label" { return .string }
             if p.key == "trim" { return .number(-24...24, gain: false) }
+            if p.key == "autogain" { return .number(-24...24, gain: false) }
             if p.key.hasPrefix("insert[") { return .string }
             guard let sp = Self.stripParams[p.key] else { throw ControlError("unknown strip parameter '\(p.key)'") }
             return sp.kind
@@ -198,8 +200,14 @@ struct ControlRouter {
             if ["load", "save"].contains(p.key) { return .string }
             throw ControlError("unknown scene parameter '\(p.key)'")
         case .balance:
-            if p.key == "run" { return .bool }
-            throw ControlError("unknown balance parameter '\(p.key)'")
+            switch p.key {
+            case "run", "auto": return .bool
+            case "target": return .number(-30 ... -12, gain: false)
+            case "gate": return .number(-70 ... -20, gain: false)
+            case "range": return .number(3...24, gain: false)
+            case "speed": return .number(0...2, gain: false)
+            default: throw ControlError("unknown balance parameter '\(p.key)'")
+            }
         }
     }
 
@@ -228,6 +236,10 @@ struct ControlRouter {
             if p.key == "label" { return .string(s.name) }
             if p.key == "play" { return .number(model.isPlaying(s.id) ? 1 : 0) }
             if p.key == "trim" { return .number(Double(s.trimDB)) }
+            if p.key == "autogain" {
+                guard let i = model.index(s.id) else { return .number(0) }
+                return .number(Double(model.stripAuto[i].gainDB))
+            }
             if p.key.hasPrefix("insert["), p.key.hasSuffix("]"), let k = Int(p.key.dropFirst(7).dropLast()) {
                 guard s.inserts.indices.contains(k) else { return .string("empty") }
                 return .string(model.insertDescription(s.inserts[k]))
@@ -251,7 +263,15 @@ struct ControlRouter {
         case .scene:
             throw ControlError("Scene.\(Self.displayKey(p.key)) can only be set")
         case .balance:
-            return .number(model.balanceState.isMeasuring ? 1 : 0)
+            let a = model.settings.autoLevel
+            switch p.key {
+            case "auto": return .number(a.on ? 1 : 0)
+            case "target": return .number(Double(a.targetLUFS))
+            case "gate": return .number(Double(a.gateLUFS))
+            case "range": return .number(Double(a.rangeDB))
+            case "speed": return .number(Double(a.speed))
+            default: return .number(model.balanceState.isMeasuring ? 1 : 0)
+            }
         }
     }
 
@@ -266,7 +286,7 @@ struct ControlRouter {
             let s = try strip(p)
             if p.key == "label", case .string(let name) = v { model.update(s.id) { $0.name = name }; return }
             if p.key == "trim", let d = v.double { model.setTrim(s.id, Float(d)); return }
-            if p.key.hasPrefix("insert[") { throw ControlError("\(p.canonical) is read-only") }
+            if p.key.hasPrefix("insert[") || p.key == "autogain" { throw ControlError("\(p.canonical) is read-only") }
             if p.key == "play" {
                 guard case .file = s.source else { throw ControlError("strip \(p.index!) is not a file player") }
                 v.bool ? model.play(s.id) : model.pause(s.id)
@@ -288,7 +308,15 @@ struct ControlRouter {
                 try model.setArm(bus: a.bus, a.index, v.bool)
             }
         case .balance:
-            if v.bool { model.runBalance() }
+            guard let d = v.double else { return }
+            switch p.key {
+            case "auto": model.setAutoLevel(v.bool)
+            case "target": model.updateAutoLevel { $0.targetLUFS = Float(d.rounded()) }
+            case "gate": model.updateAutoLevel { $0.gateLUFS = Float(d.rounded()) }
+            case "range": model.updateAutoLevel { $0.rangeDB = Float(d.rounded()) }
+            case "speed": model.updateAutoLevel { $0.speed = Int(d.rounded()) }
+            default: if v.bool { model.runBalance() }
+            }
         case .scene:
             guard case .string(let name) = v else { return }
             if p.key == "load" { try model.loadScene(name) } else { model.saveScene(name) }

@@ -99,6 +99,7 @@ int main(int argc, char **argv) {
     runFxTests();
     void runRingTests(void); runRingTests();
     void runLoudnessTests(void); runLoudnessTests();
+    void runLevellerTests(void); runLevellerTests();
     if (argc > 1 && strcmp(argv[1], "fx") == 0) {   // voice chain only (fast)
         printf("%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);
         return failures ? 1 : 0;

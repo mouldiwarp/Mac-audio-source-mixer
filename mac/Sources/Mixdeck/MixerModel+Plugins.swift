@@ -171,7 +171,58 @@ extension MixerModel {
         settings.strips.indices.filter { settings.strips[$0].balanceSelected && settings.strips[$0].source != nil }
     }
 
-    func setBalanceSelected(_ id: UUID, _ on: Bool) { update(id) { $0.balanceSelected = on } }
+    func setBalanceSelected(_ id: UUID, _ on: Bool) {
+        update(id) {
+            $0.balanceSelected = on
+            // Joining a levelled group: start equal, with the trim on top (§3).
+            if on && settings.autoLevel.on { $0.gainDB = min(max($0.trimDB, -60), 12) }
+        }
+    }
+
+    // MARK: Auto level (§3)
+
+    struct AutoReading: Equatable { var gainDB: Float = 0; var holding = false }
+
+    /// Pushes the auto-level switch, parameters and per-strip state to the engine.
+    func syncAutoLevel() {
+        guard let m = mixer else { return }
+        var p = settings.autoLevel.cParams
+        MixerSetAutoLevelParams(m, &p)
+        for i in 0..<Int(MIXER_MAX_STRIPS) {
+            let levelled = settings.autoLevel.on && settings.strips.indices.contains(i)
+                && settings.strips[i].balanceSelected && settings.strips[i].source != nil
+            MixerStripSetAutoLevel(m, Int32(i), levelled)
+        }
+    }
+
+    /// Turning on sets every levelled strip's fader to its trim, undoable with Undo.
+    func setAutoLevel(_ on: Bool) {
+        guard on != settings.autoLevel.on, !balanceState.isMeasuring else { return }
+        if on {
+            balanceUndo = [:]
+            for i in balanceSelection {
+                let s = settings.strips[i]
+                balanceUndo[s.id] = s.gainDB
+                settings.strips[i].gainDB = min(max(s.trimDB, -60), 12)
+                if let m = mixer { MixerStripSetGainDB(m, Int32(i), settings.strips[i].gainDB) }
+            }
+            balanceState = .idle
+        }
+        settings.autoLevel.on = on
+        syncAutoLevel()
+        scheduleSave()
+    }
+
+    func updateAutoLevel(_ change: (inout AutoLevelSetting) -> Void) {
+        change(&settings.autoLevel)
+        let a = settings.autoLevel
+        settings.autoLevel.targetLUFS = min(max(a.targetLUFS, -30), -12)
+        settings.autoLevel.gateLUFS = min(max(a.gateLUFS, -70), -20)
+        settings.autoLevel.rangeDB = min(max(a.rangeDB, 3), 24)
+        settings.autoLevel.speed = min(max(a.speed, 0), 2)
+        syncAutoLevel()
+        scheduleSave()
+    }
 
     /// Moves the fader by `delta` dB and records it as trim (held across re-balances).
     func nudgeTrim(_ id: UUID, _ delta: Float) {
@@ -192,7 +243,7 @@ extension MixerModel {
     }
 
     func runBalance() {
-        guard let m = mixer, !balanceState.isMeasuring else { return }
+        guard let m = mixer, !balanceState.isMeasuring, !settings.autoLevel.on else { return }
         let sel = balanceSelection
         guard sel.count >= 2 else { balanceState = .done([]); return }
         let seconds = min(max(settings.balanceSeconds, 3), 30)

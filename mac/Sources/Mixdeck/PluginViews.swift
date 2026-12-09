@@ -95,6 +95,8 @@ struct BalancePanel: View {
             Text("Level balance").font(.headline)
             Text("Mark two or more strips with ⚖, then measure while they play or you speak normally. Faders are set so the strips are equally loud; your ±1 dB trims are kept on top.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            autoLevel
+            Divider()
             Stepper("Measure for \(model.settings.balanceSeconds) s", value: Binding(get: { model.settings.balanceSeconds },
                                                                                 set: { model.settings.balanceSeconds = $0; model.scheduleSave() }), in: 3...30)
             switch model.balanceState {
@@ -118,7 +120,8 @@ struct BalancePanel: View {
             }
             HStack {
                 Button("Measure & balance") { model.runBalance() }
-                    .disabled(sel.count < 2 || model.balanceState.isMeasuring)
+                    .disabled(sel.count < 2 || model.balanceState.isMeasuring || model.settings.autoLevel.on)
+                    .help(model.settings.autoLevel.on ? "Auto level is on" : "Measure once and set the faders")
                     .keyboardShortcut(.defaultAction)
                 Button("Undo") { model.undoBalance() }.disabled(model.balanceUndo.isEmpty || model.balanceState.isMeasuring)
                 Spacer()
@@ -128,6 +131,41 @@ struct BalancePanel: View {
         .padding(14)
         .frame(width: 400)
     }
+
+    /// Continuous balance (plugins-and-balance.md §3).
+    private var autoLevel: some View {
+        let a = model.settings.autoLevel
+        return VStack(alignment: .leading, spacing: 6) {
+            Toggle("Auto level", isOn: Binding(get: { a.on }, set: { model.setAutoLevel($0) }))
+                .toggleStyle(.switch)
+                .disabled(model.balanceState.isMeasuring)
+            Text("Keeps the ⚖ strips equally loud while they play. Pauses below the gate, so silence and room noise are never turned up.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 4) {
+                row("Target", value: a.targetLUFS, range: -30 ... -12, format: "%.0f LUFS") { v in model.updateAutoLevel { $0.targetLUFS = v } }
+                row("Gate", value: a.gateLUFS, range: -70 ... -20, format: "%.0f LUFS") { v in model.updateAutoLevel { $0.gateLUFS = v } }
+                row("Range", value: a.rangeDB, range: 3 ... 24, format: "±%.0f dB") { v in model.updateAutoLevel { $0.rangeDB = v } }
+                GridRow {
+                    Text("Speed")
+                    Picker("Speed", selection: Binding(get: { a.speed }, set: { v in model.updateAutoLevel { $0.speed = v } })) {
+                        ForEach(0 ..< 3, id: \.self) { Text(AutoLevelSetting.speedNames[$0]).tag($0) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden()
+                    .gridCellColumns(2)
+                }
+            }
+            .font(.caption)
+        }
+    }
+
+    private func row(_ name: String, value: Float, range: ClosedRange<Float>, format: String,
+                     set: @escaping (Float) -> Void) -> some View {
+        GridRow {
+            Text(name)
+            Slider(value: Binding(get: { value }, set: { set($0.rounded()) }), in: range, step: 1)
+            Text(String(format: format, value)).monospacedDigit().frame(width: 64, alignment: .trailing)
+        }
+    }
 }
 
 /// −1 / trim / +1 under the fader of a strip marked for balance.
@@ -136,6 +174,13 @@ struct TrimRow: View {
     let strip: StripSetting
 
     var body: some View {
+        VStack(spacing: 2) {
+            trims
+            autoReadout
+        }
+    }
+
+    private var trims: some View {
         HStack(spacing: 3) {
             step("−", -1)
             Text(String(format: "%+.0f dB", strip.trimDB))
@@ -144,6 +189,18 @@ struct TrimRow: View {
                 .foregroundStyle(strip.trimDB == 0 ? Theme.dim : Theme.warn)
                 .help("Trim held on top of the balanced level")
             step("+", 1)
+        }
+    }
+
+    /// "auto +3.5 dB" or "hold" while auto level is on (§3).
+    @ViewBuilder private var autoReadout: some View {
+        if model.settings.autoLevel.on, strip.source != nil, let i = model.index(strip.id) {
+            let r = model.stripAuto[i]
+            Text(r.holding ? "hold" : String(format: "auto %+.1f dB", r.gainDB))
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(r.holding ? Theme.dim : Theme.warn)
+                .help(r.holding ? "Below the gate: the auto gain is held" : "Gain added by auto level")
+                .fixedSize()
         }
     }
 

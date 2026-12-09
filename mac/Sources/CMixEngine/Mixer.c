@@ -119,16 +119,22 @@ static OSStatus sourceIOProc(AudioObjectID dev, const AudioTimeStamp *inNow, con
     const AudioBuffer *ba = &in->mBuffers[s->a.buf], *bb = &in->mBuffers[s->b.buf];
     if (!ba->mData || !bb->mData) return noErr;
     UInt32 frames = ba->mDataByteSize / (4u * (UInt32)s->a.stride);
-    if (frames > MAXF) frames = MAXF;
     const float *pa = ba->mData, *pb = bb->mData;
-    for (UInt32 i = 0; i < frames; i++) {
-        s->sl[i] = pa[i * s->a.stride + s->a.off];
-        s->sr[i] = pb[i * s->b.stride + s->b.off];
-    }
     // Stamp = when these frames became available (this callback), which is what
     // the ring's fill estimate extrapolates from.
     (void)inTime;
-    AdaptiveRingPushSplit(s->ring, s->sl, s->sr, frames, hostSeconds(inNow->mHostTime));
+    double now = hostSeconds(inNow->mHostTime);
+    // The device runs at whatever IO size its apps chose, which can exceed the
+    // scratch buffers: push it in MAXF pieces.
+    for (UInt32 done = 0; done < frames; ) {
+        UInt32 n = frames - done < MAXF ? frames - done : MAXF;
+        for (UInt32 i = 0; i < n; i++) {
+            s->sl[i] = pa[(done + i) * s->a.stride + s->a.off];
+            s->sr[i] = pb[(done + i) * s->b.stride + s->b.off];
+        }
+        AdaptiveRingPushSplit(s->ring, s->sl, s->sr, n, now);
+        done += n;
+    }
     return noErr;
 }
 
@@ -162,12 +168,17 @@ static OSStatus sinkIOProc(AudioObjectID dev, const AudioTimeStamp *inNow, const
     AudioBuffer *ba = &out->mBuffers[k->a.buf], *bb = &out->mBuffers[k->b.buf];
     if (!ba->mData || !bb->mData) return noErr;
     UInt32 frames = ba->mDataByteSize / (4u * (UInt32)k->a.stride);
-    if (frames > MAXF) return noErr;
-    AdaptiveRingPull(k->ring, k->sl, k->sr, frames, hostSeconds(inNow->mHostTime));
     float *pa = ba->mData, *pb = bb->mData;
-    for (UInt32 i = 0; i < frames; i++) {
-        pa[i * k->a.stride + k->a.off] += k->sl[i];
-        pb[i * k->b.stride + k->b.off] += k->sr[i];
+    double now = hostSeconds(inNow->mHostTime);
+    // As for sources: any device IO size, pulled in MAXF pieces.
+    for (UInt32 done = 0; done < frames; ) {
+        UInt32 n = frames - done < MAXF ? frames - done : MAXF;
+        AdaptiveRingPull(k->ring, k->sl, k->sr, n, now);
+        for (UInt32 i = 0; i < n; i++) {
+            pa[(done + i) * k->a.stride + k->a.off] += k->sl[i];
+            pb[(done + i) * k->b.stride + k->b.off] += k->sr[i];
+        }
+        done += n;
     }
     return noErr;
 }
@@ -201,6 +212,12 @@ typedef struct {
     _Atomic(Source *) src;
     _Atomic(MixerInsert *) ins[MIXER_INSERT_SLOTS];
     LoudnessMeter loud;
+    Leveller lev;                 // audio thread only
+    _Atomic bool autoOn;
+    _Atomic uint32_t levEpoch;    // bumped by the control side to restart the estimate
+    uint32_t levSeen;
+    _Atomic float autoGainDB;     // stats
+    _Atomic bool autoHolding;
     _Atomic float gainDB, pan;
     _Atomic bool mono, mute, solo;
     _Atomic uint32_t assign;      // bit per bus
@@ -236,6 +253,8 @@ struct Mixer {
     float acc[MIXER_NUM_BUSES][2][MAXF];
     float sl[MAXF], sr[MAXF];
     _Atomic(CaptureSet *) captures;
+    _Atomic float levTarget, levGate, levRange;
+    _Atomic int levSpeed;
     _Atomic uint64_t cycles;
     _Atomic uint32_t lastFrames;
     volatile double load;
@@ -315,6 +334,10 @@ static OSStatus masterIOProc(AudioObjectID dev, const AudioTimeStamp *inNow, con
         if (atomic_load_explicit(&m->strip[s].solo, memory_order_relaxed) &&
             atomic_load_explicit(&m->strip[s].src, memory_order_relaxed)) anySolo = true;
 
+    LevellerParams lp = {
+        atomic_load_explicit(&m->levTarget, memory_order_relaxed), atomic_load_explicit(&m->levGate, memory_order_relaxed),
+        atomic_load_explicit(&m->levRange, memory_order_relaxed), atomic_load_explicit(&m->levSpeed, memory_order_relaxed),
+    };
     for (int s = 0; s < MIXER_MAX_STRIPS; s++) {
         Strip *st = &m->strip[s];
         Source *src = atomic_load_explicit(&st->src, memory_order_acquire);
@@ -344,9 +367,16 @@ static OSStatus masterIOProc(AudioObjectID dev, const AudioTimeStamp *inNow, con
         FxChainProcessPre(st->fx, m->sl, m->sr, frames);
         runInserts(st->ins, m->sl, m->sr, frames, inNow->mHostTime);
         LoudnessProcess(&st->loud, m->sl, m->sr, frames);   // pre-fader, for level balance
+        // Auto level (plugins-and-balance.md §3): a gain applied with the fader.
+        uint32_t epoch = atomic_load_explicit(&st->levEpoch, memory_order_relaxed);
+        if (epoch != st->levSeen) { LevellerRestart(&st->lev); st->levSeen = epoch; }
+        float autoDB = LevellerUpdate(&st->lev, &st->loud, atomic_load_explicit(&st->autoOn, memory_order_relaxed),
+                                      &lp, frames);
+        atomic_store_explicit(&st->autoGainDB, autoDB, memory_order_relaxed);
+        atomic_store_explicit(&st->autoHolding, st->lev.wasOn && (st->lev.holding || !st->lev.primed), memory_order_relaxed);
         bool silent = atomic_load_explicit(&st->mute, memory_order_relaxed) ||
                       (anySolo && !atomic_load_explicit(&st->solo, memory_order_relaxed));
-        float tg = silent ? 0.0f : dbToLin(atomic_load_explicit(&st->gainDB, memory_order_relaxed));
+        float tg = silent ? 0.0f : dbToLin(atomic_load_explicit(&st->gainDB, memory_order_relaxed)) * powf(10.0f, autoDB / 20.0f);
         float dg = (tg - st->curG) * inv, g = st->curG;     // ramp over this cycle
         for (UInt32 i = 0; i < frames; i++) { g += dg; m->sl[i] *= g; m->sr[i] *= g; }
         st->curG = tg;
@@ -447,6 +477,10 @@ Mixer *MixerCreate(AudioObjectID feed, uint32_t bufferFrames, char *err, size_t 
         m->strip[s].fx = FxChainCreate(MIX_RATE);
         m->strip[s].curPL = m->strip[s].curPR = 1.0f;
     }
+    atomic_init(&m->levTarget, -20.0f);
+    atomic_init(&m->levGate, -50.0f);
+    atomic_init(&m->levRange, 12.0f);
+    atomic_init(&m->levSpeed, LEVEL_NORMAL);
     for (int b = 0; b < MIXER_NUM_BUSES; b++) {
         atomic_init(&m->bus[b].gainDB, 0.0f);
         m->bus[b].curGain = 1.0f;
@@ -507,7 +541,9 @@ OSStatus MixerStripAttachDevice(Mixer *m, int s, AudioObjectID dev, uint32_t chA
     if ((st = locateChannel(dev, kAudioObjectPropertyScopeInput, chA, &src->a, err, errLen)) ||
         (st = locateChannel(dev, kAudioObjectPropertyScopeInput, chB, &src->b, err, errLen))) { free(src); return st; }
     src->ring = AdaptiveRingCreate(src->rate, MIX_RATE);
-    setBufferFrames(dev, m->bufferFrames);
+    // No setBufferFrames here: the IO size is shared with every app using the
+    // device, and changing it restarts their IO (QuickTime stops recording with
+    // AVErrorMediaChanged). The ring takes whatever size the device runs at.
     if ((st = AudioDeviceCreateIOProcID(dev, sourceIOProc, src, &src->proc))) {
         sourceDestroy(src); setErr(err, errLen, "create input IOProc failed (%d)", st); return st;
     }
@@ -515,6 +551,7 @@ OSStatus MixerStripAttachDevice(Mixer *m, int s, AudioObjectID dev, uint32_t chA
         sourceDestroy(src); setErr(err, errLen, "start input device failed (%d)", st); return st;
     }
     MixerStripDetach(m, s);
+    atomic_fetch_add(&m->strip[s].levEpoch, 1);
     atomic_store_explicit(&m->strip[s].src, src, memory_order_release);
     return noErr;
 }
@@ -526,6 +563,7 @@ void MixerStripAttachTone(Mixer *m, int s, double hz) {
     src->kind = SRC_TONE;
     src->inc = 2 * M_PI * hz / MIX_RATE;
     MixerStripDetach(m, s);
+    atomic_fetch_add(&m->strip[s].levEpoch, 1);
     atomic_store_explicit(&m->strip[s].src, src, memory_order_release);
 }
 
@@ -536,6 +574,7 @@ void MixerStripAttachRing(Mixer *m, int s, StereoRing *ring) {
     src->kind = SRC_RING;
     src->player = ring;
     MixerStripDetach(m, s);
+    atomic_fetch_add(&m->strip[s].levEpoch, 1);
     atomic_store_explicit(&m->strip[s].src, src, memory_order_release);
 }
 
@@ -588,6 +627,21 @@ void MixerBusSetInsert(Mixer *m, int b, int slot, MixerInsert *ins) {
     if (!validBus(b) || slot < 0 || slot >= MIXER_INSERT_SLOTS) return;
     MixerInsert *old = atomic_exchange(&m->bus[b].ins[slot], ins);
     if (old) waitForCycle(m);
+}
+
+void MixerStripSetAutoLevel(Mixer *m, int s, bool on) {
+    if (!validStrip(s)) return;
+    bool was = atomic_exchange(&m->strip[s].autoOn, on);
+    if (on && !was) atomic_fetch_add(&m->strip[s].levEpoch, 1);
+}
+
+static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+void MixerSetAutoLevelParams(Mixer *m, const LevellerParams *p) {
+    atomic_store(&m->levTarget, clampf(p->targetLUFS, -30, -12));
+    atomic_store(&m->levGate, clampf(p->gateLUFS, -70, -20));
+    atomic_store(&m->levRange, clampf(p->rangeDB, 3, 24));
+    atomic_store(&m->levSpeed, p->speed < LEVEL_SLOW || p->speed > LEVEL_FAST ? LEVEL_NORMAL : p->speed);
 }
 
 uint32_t MixerStripLoudnessBlocks(Mixer *m, int s, float *out, uint32_t max, uint64_t since, uint64_t *total) {
@@ -647,7 +701,7 @@ OSStatus MixerBusSetDevice(Mixer *m, int b, AudioObjectID dev, char *err, size_t
         k->b = k->a;
     }
     k->ring = AdaptiveRingCreate(MIX_RATE, k->rate);
-    setBufferFrames(dev, m->bufferFrames);
+    // Device IO size left alone, as for inputs (see MixerStripAttachDevice).
     if ((st = AudioDeviceCreateIOProcID(dev, sinkIOProc, k, &k->proc))) {
         sinkDestroy(k); setErr(err, errLen, "create output IOProc failed (%d)", st); return st;
     }
@@ -674,6 +728,8 @@ void MixerGetStats(Mixer *m, MixerStats *out) {
         c->peakL = peakTake(&m->strip[s].peakL);
         c->peakR = peakTake(&m->strip[s].peakR);
         FxChainGetMeters(m->strip[s].fx, &c->fx);
+        c->autoGainDB = atomic_load_explicit(&m->strip[s].autoGainDB, memory_order_relaxed);
+        c->autoHolding = atomic_load_explicit(&m->strip[s].autoHolding, memory_order_relaxed);
         Source *src = atomic_load(&m->strip[s].src);
         c->attached = src != NULL;
         if (src && src->ring) ringStats(src->ring, c);

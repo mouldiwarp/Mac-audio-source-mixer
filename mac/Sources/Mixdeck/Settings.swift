@@ -115,6 +115,8 @@ struct AppSettings: Codable {
     var hotkeys: [Hotkey] = []
     var scenes: [String: MixScene] = [:]
     var balanceSeconds = 8
+    /// Auto level (spec/features/plugins-and-balance.md §3).
+    var autoLevel = AutoLevelSetting()
 
     init() {}
 
@@ -132,6 +134,7 @@ struct AppSettings: Codable {
         hotkeys = c.get(.hotkeys, [])
         scenes = c.get(.scenes, [:])
         balanceSeconds = c.get(.balanceSeconds, 8)
+        autoLevel = c.get(.autoLevel, AutoLevelSetting())
     }
 
     static var fileURL: URL {
@@ -390,4 +393,26 @@ struct Hotkey: Codable, Hashable, Identifiable {
 struct MixScene: Codable, Hashable {
     var strips: [StripSetting]
     var buses: [BusSetting]
+}
+
+/// Continuous level balance of the strips marked ⚖ (spec/features/plugins-and-balance.md §3).
+struct AutoLevelSetting: Codable, Hashable {
+    var on = false
+    var targetLUFS: Float = -20     // -30 ... -12
+    var gateLUFS: Float = -50       // -70 ... -20
+    var rangeDB: Float = 12         // 3 ... 24
+    var speed = 1                   // 0 slow, 1 normal, 2 fast
+
+    static let speedNames = ["Slow", "Normal", "Fast"]
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        on = c.get(.on, false)
+        targetLUFS = min(max(c.get(.targetLUFS, -20), -30), -12)
+        gateLUFS = min(max(c.get(.gateLUFS, -50), -70), -20)
+        rangeDB = min(max(c.get(.rangeDB, 12), 3), 24)
+        speed = min(max(c.get(.speed, 1), 0), 2)
+    }
 }
